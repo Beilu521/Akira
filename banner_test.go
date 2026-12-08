@@ -15,12 +15,12 @@ func TestRenderBannerPlain(t *testing.T) {
 
 func TestRenderBannerColored(t *testing.T) {
 	out := renderBanner(true)
-	if !strings.HasPrefix(out[0], "\x1b[38;2;0;229;255m") {
-		t.Fatalf("first line should start with cyan truecolor, got %q", out[0][:min(30, len(out[0]))])
+	if !strings.HasPrefix(out[0], "\x1b[38;2;255;197;61m") {
+		t.Fatalf("first line should start with golden truecolor, got %q", out[0][:min(30, len(out[0]))])
 	}
 	last := out[len(bannerLines)-1]
-	if !strings.HasPrefix(last, "\x1b[38;2;124;77;255m") {
-		t.Fatalf("last line should start with violet truecolor, got %q", last[:min(30, len(last))])
+	if !strings.HasPrefix(last, "\x1b[38;2;255;78;17m") {
+		t.Fatalf("last line should start with deep-orange truecolor, got %q", last[:min(30, len(last))])
 	}
 }
 

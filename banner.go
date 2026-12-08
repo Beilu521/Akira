@@ -23,10 +23,10 @@ var bannerLines = []string{
 
 var tagline = "AKIRA · 运维取证 Agent v" + version + " — 告警进 → 沙箱取证 → 结构化诊断报告"
 
-// 渐变端点 RGB：青 → 紫。
+// 渐变端点 RGB：金黄 → 深橙（火焰色）。
 var (
-	gradFrom = [3]int{0x00, 0xE5, 0xFF}
-	gradTo   = [3]int{0x7C, 0x4D, 0xFF}
+	gradFrom = [3]int{0xFF, 0xC5, 0x3D}
+	gradTo   = [3]int{0xFF, 0x4E, 0x11}
 )
 
 // printBanner 向 stderr 打印横幅（stderr 不参与 JSON 重定向）。
