@@ -1,0 +1,8 @@
+{
+  "id": "alert-20261208-001",
+  "severity": "P2",
+  "title": "应用日志持续报 no space left on device,/data 分区使用率 97%",
+  "source": "prometheus:node_disk",
+  "time": "2026-12-08T09:14:05+08:00",
+  "detail": "节点 prod-node-03 磁盘水位告警连续触发,缓存写入失败,GC 驱逐未缓解。"
+}

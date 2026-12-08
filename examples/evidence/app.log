@@ -1,0 +1,11 @@
+2026-12-08 09:13:59 INFO  [api] request served path=/api/v1/items cost=12ms
+2026-12-08 09:14:00 INFO  [api] request served path=/api/v1/trade cost=18ms
+2026-12-08 09:14:01 ERROR [disk] write /data/cache/seg-77.bin: no space left on device
+2026-12-08 09:14:01 INFO  [api] request served path=/api/v1/items cost=9ms
+2026-12-08 09:14:02 ERROR [disk] flush failed: no space left on device
+2026-12-08 09:14:03 WARN  [gc] eviction candidate list size=1024
+2026-12-08 09:14:04 INFO  [api] request served path=/api/v1/lease cost=11ms
+2026-12-08 09:14:05 WARN  [gc] cache eviction running, partition /data usage 97%
+2026-12-08 09:14:06 ERROR [disk] write /data/cache/seg-78.bin: no space left on device
+2026-12-08 09:14:08 INFO  [api] request served path=/api/v1/items cost=14ms
+2026-12-08 09:15:10 INFO  [api] healthcheck ok

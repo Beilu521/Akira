@@ -1,0 +1,103 @@
+package main
+
+import (
+	"fmt"
+	"regexp"
+)
+
+// Step 是 runbook checklist 中的一个确定性步骤。
+type Step struct {
+	Name     string // 步骤目的,出现在日志与报告中
+	Command  string // 在沙箱内执行的取证命令
+	Evidence string // 正则;匹配的输出行记为证据
+	re       *regexp.Regexp
+}
+
+// Runbook 是一类已知告警的标准处置程序。
+// 带 Steps 的条目是可执行 workflow;其余为纯知识条目,
+// 其 Guidance 会在 plan 模式作为检索提示注入。
+type Runbook struct {
+	ID       string
+	Title    string
+	Keywords []string
+	Steps    []Step
+	Guidance string
+}
+
+var runbooks = []*Runbook{
+	{ID: "rb-disk-full", Title: "数据盘空间耗尽",
+		Keywords: []string{"磁盘", "分区", "使用率", "容量", "写满", "disk", "space", "data", "no space left"},
+		Steps: []Step{
+			{Name: "扫描磁盘相关错误", Command: "grep -inE 'error|panic|no space' /evidence/app.log | head -20", Evidence: `(?i)no space|error|disk`},
+			{Name: "查看最新日志尾部", Command: "tail -5 /evidence/app.log", Evidence: `(?i)usage|error|warn`},
+		},
+		Guidance: "确认增长源(日志/缓存/临时文件);处置顺序:清理过期数据 -> 扩容 -> 补 90% 水位告警。"},
+	{ID: "rb-oom", Title: "进程内存溢出 OOM",
+		Keywords: []string{"oom", "killed", "memory", "内存", "溢出", "泄漏"},
+		Steps: []Step{
+			{Name: "扫描 OOM 与内存告警日志", Command: "grep -inE 'oom|out of memory|killed' /evidence/app.log | head -20", Evidence: `(?i)oom|memory|killed`},
+		},
+		Guidance: "区分持续增长(泄漏)与瞬时峰值;处置:限制并发/调大限额 -> 修泄漏 -> 补内存告警。"},
+	{ID: "rb-cert-expiry", Title: "证书过期",
+		Keywords: []string{"证书", "cert", "tls", "ssl", "过期", "handshake"},
+		Steps: []Step{
+			{Name: "扫描证书相关错误", Command: "grep -inE 'certificate|expired|x509|handshake' /evidence/app.log | head -20", Evidence: `(?i)certificate|expired|x509`},
+		},
+		Guidance: "确认到期域名与证书链;处置:轮换证书 -> 加 30 天到期监控。"},
+	{ID: "rb-5xx", Title: "服务 5xx 错误率升高",
+		Keywords: []string{"5xx", "502", "503", "504", "http", "错误率", "网关"},
+		Guidance: "分面排查:上游依赖 / 网关超时配置 / 本机 panic 与连接池;502 偏后端挂,504 偏超时。"},
+	{ID: "rb-crashloop", Title: "容器反复重启 CrashLoopBackOff",
+		Keywords: []string{"crashloop", "backoff", "crash", "重启", "崩溃"},
+		Guidance: "看上次退出码与 OOMKilled 标记;常见根因:配置错误、依赖不可达、启动资源不足。"},
+	{ID: "rb-conn-pool", Title: "连接池耗尽",
+		Keywords: []string{"连接池", "connection", "pool", "timeout", "borrow"},
+		Guidance: "慢查询或下游变慢导致归还变慢;处置:定位慢请求 -> 临时扩池 -> 加池水位指标。"},
+	{ID: "rb-slow-query", Title: "数据库慢查询",
+		Keywords: []string{"慢查询", "slow", "query", "mysql", "索引", "执行计划"},
+		Guidance: "explain 确认是否走索引;高频慢 SQL 优先加索引或改写,避免线上大事务。"},
+	{ID: "rb-kafka-lag", Title: "消息消费积压",
+		Keywords: []string{"kafka", "lag", "积压", "消费", "滞后", "queue"},
+		Guidance: "区分生产突增与消费能力下降;处置:扩消费者 -> 查消费线程阻塞 -> 评估分区数。"},
+	{ID: "rb-redis-mem", Title: "Redis 内存满/淘汰",
+		Keywords: []string{"redis", "eviction", "淘汰", "内存", "mem"},
+		Guidance: "查 used_memory 与 maxmemory 差值;确认淘汰策略符合业务预期,警惕大 key。"},
+	{ID: "rb-dns-fail", Title: "域名解析失败",
+		Keywords: []string{"dns", "解析", "域名", "resolve", "lookup"},
+		Guidance: "分级排查:应用缓存 -> 节点 resolv.conf -> 上游 DNS;常见是 CoreDNS 或上游故障。"},
+	{ID: "rb-time-drift", Title: "时钟漂移",
+		Keywords: []string{"时钟", "ntp", "drift", "时间同步", "clock"},
+		Guidance: "漂移破坏分布式锁与证书校验;检查 chrony/ntp 上游可达性。"},
+	{ID: "rb-inode-full", Title: "inode 耗尽",
+		Keywords: []string{"inode", "文件数", "小文件"},
+		Guidance: "df -i 与 df -h 区分;通常是会话文件或临时碎片未清理。"},
+	{ID: "rb-pod-pending", Title: "Pod 调度失败 Pending",
+		Keywords: []string{"pending", "调度", "pod", "资源不足", "亲和"},
+		Guidance: "describe 看 Events:资源不足/亲和冲突/污点容忍/PVC 绑定失败。"},
+	{ID: "rb-node-notready", Title: "节点 NotReady",
+		Keywords: []string{"notready", "节点", "kubelet", "not ready"},
+		Guidance: "查 kubelet 状态与心跳;常见:容器运行时故障、磁盘压力、网络分区。"},
+	{ID: "rb-gc-pause", Title: "GC 停顿升高",
+		Keywords: []string{"gc", "停顿", "pause", "p99"},
+		Guidance: "看分配速率与存活集大小;停顿突增常伴随大对象或缓存膨胀。"},
+	{ID: "rb-rate-limit", Title: "限流触发",
+		Keywords: []string{"限流", "rate", "limit", "429", "throttle"},
+		Guidance: "确认触发方(网关/下游)与配额;突发流量申请配额或扩容。"},
+}
+
+// init 编译全部证据正则,静态语料有错在启动期直接失败。
+func init() {
+	for i := range runbooks {
+		for j := range runbooks[i].Steps {
+			s := &runbooks[i].Steps[j]
+			if s.Evidence == "" {
+				continue
+			}
+			re, err := regexp.Compile(s.Evidence)
+			if err != nil {
+				panic(fmt.Sprintf("runbook %s step %d: invalid evidence regex: %v", runbooks[i].ID, j, err))
+			}
+			s.re = re
+		}
+	}
+}
