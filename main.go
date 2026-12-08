@@ -22,6 +22,9 @@ func main() {
 		runCompare(os.Args[2:])
 	case "demo":
 		runDemo(os.Args[2:])
+	case "help", "--help", "-h":
+		printBanner()
+		usage()
 	default:
 		usage()
 		os.Exit(2)
@@ -174,6 +177,7 @@ Usage:
   akira demo                                                    # zero-config smoke run (mock LLM + mock sandbox)
   akira diagnose --alert <alert.json> [flags]
   akira compare  --alert <alert.json> [flags]
+  akira help                                                    # show this help
 
 Examples:
   akira demo                                                    # fastest way to see it work
