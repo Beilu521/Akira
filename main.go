@@ -27,6 +27,7 @@ func main() {
 
 // runDiagnose 按单一模式执行一次诊断并输出报告。
 func runDiagnose(args []string) {
+	printBanner()
 	fs := flag.NewFlagSet("diagnose", flag.ExitOnError)
 	alertPath := fs.String("alert", "", "alert JSON file (required)")
 	evidenceDir := fs.String("evidence", "examples/evidence", "evidence dir, mounted read-only at /evidence")
@@ -65,6 +66,7 @@ func runDiagnose(args []string) {
 
 // runCompare 用同一告警依次跑三种模式,输出开销对比表(评测素材)。
 func runCompare(args []string) {
+	printBanner()
 	fs := flag.NewFlagSet("compare", flag.ExitOnError)
 	alertPath := fs.String("alert", "", "alert JSON file (required)")
 	evidenceDir := fs.String("evidence", "examples/evidence", "evidence dir")
