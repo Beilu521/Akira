@@ -171,7 +171,7 @@ func printReport(r Report, m *Metrics) {
 }
 
 func usage() {
-	fmt.Print(`sandbox-agent — CLI that turns an ops alert into an evidence-backed diagnosis report.
+	fmt.Print(`akira — CLI that turns an ops alert into an evidence-backed diagnosis report.
 
 Usage:
   akira demo                                                    # zero-config smoke run (mock LLM + mock sandbox)
