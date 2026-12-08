@@ -1,3 +1,3 @@
-module sandbox-agent
+module akira
 
 go 1.24

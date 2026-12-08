@@ -23,10 +23,20 @@ Agent 层永不接触宿主机 shell，只提供容器内 `sh -c` 字符串：
 ## 使用
 
 ```bash
-go run . diagnose --alert examples/alert.json --exec mock   # 冒烟，无需 Docker
-go run . diagnose --alert examples/alert.json               # 真沙箱，需本机 Docker
-go run . diagnose --alert examples/alert.json --mode plan   # 强制 plan-execute-replan
-go run . compare --alert examples/alert.json --exec mock    # 三种模式同输入对比
+# 安装（一次性，命令名 akira）
+go install .
+
+# 零配置冒烟：mock LLM + mock 沙箱，clone 后一条命令
+akira demo
+
+# 真实链路
+akira diagnose --alert examples/alert.json --exec mock   # 真 LLM（需环境变量）+ mock 沙箱
+akira diagnose --alert examples/alert.json               # 真沙箱，需本机 Docker
+akira diagnose --alert examples/alert.json --mode plan   # 强制 plan-execute-replan
+akira compare --alert examples/alert.json                # 三种模式同输入对比
+
+# 未安装时用源码方式
+go run . demo
 ```
 
 接真实 LLM（OpenAI 兼容接口）：`OCAGENT_BASE_URL` / `OCAGENT_API_KEY` / `OCAGENT_MODEL`

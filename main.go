@@ -11,18 +11,27 @@ import (
 
 func main() {
 	if len(os.Args) < 2 {
+		printBanner()
 		usage()
-		os.Exit(2)
+		return
 	}
 	switch os.Args[1] {
 	case "diagnose":
 		runDiagnose(os.Args[2:])
 	case "compare":
 		runCompare(os.Args[2:])
+	case "demo":
+		runDemo(os.Args[2:])
 	default:
 		usage()
 		os.Exit(2)
 	}
+}
+
+// runDemo 零配置冒烟入口：内置示例告警 + 全 mock，clone 后一条命令看全链路。
+// 用户附加参数（如 --mode plan）在后面覆盖默认值。
+func runDemo(args []string) {
+	runDiagnose(append([]string{"--alert", "examples/alert.json", "--exec", "mock"}, args...))
 }
 
 // runDiagnose 按单一模式执行一次诊断并输出报告。
@@ -162,14 +171,16 @@ func usage() {
 	fmt.Print(`sandbox-agent — CLI that turns an ops alert into an evidence-backed diagnosis report.
 
 Usage:
-  sandbox-agent diagnose --alert <alert.json> [flags]
-  sandbox-agent compare  --alert <alert.json> [flags]
+  akira demo                                                    # zero-config smoke run (mock LLM + mock sandbox)
+  akira diagnose --alert <alert.json> [flags]
+  akira compare  --alert <alert.json> [flags]
 
 Examples:
-  go run . diagnose --alert examples/alert.json --exec mock      # smoke, no Docker needed
-  go run . diagnose --alert examples/alert.json                  # real sandbox, needs Docker
-  go run . diagnose --alert examples/alert.json --mode plan      # force plan-execute-replan
-  go run . compare --alert examples/alert.json --exec mock       # compare react/workflow/plan
+  akira demo                                                    # fastest way to see it work
+  go run . diagnose --alert examples/alert.json --exec mock     # smoke, no Docker needed
+  go run . diagnose --alert examples/alert.json                 # real sandbox, needs Docker
+  go run . diagnose --alert examples/alert.json --mode plan     # force plan-execute-replan
+  go run . compare --alert examples/alert.json --exec mock      # compare react/workflow/plan
 
 Flags:
   --alert        alert JSON path (required)
