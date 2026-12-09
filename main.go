@@ -11,6 +11,14 @@ import (
 
 func main() {
 	if len(os.Args) < 2 {
+		if consoleDetached() {
+			// windowsgui 构建双击启动：无控制台可显示，直接进托盘
+			if err := runTray(defaultTrayConfig()); err != nil {
+				_ = os.WriteFile("tray-error.log", []byte(err.Error()), 0o644)
+				os.Exit(1)
+			}
+			return
+		}
 		printBanner()
 		usage()
 		return
@@ -22,12 +30,35 @@ func main() {
 		runCompare(os.Args[2:])
 	case "demo":
 		runDemo(os.Args[2:])
+	case "tray":
+		runTrayCmd(os.Args[2:])
 	case "help", "--help", "-h":
 		printBanner()
 		usage()
 	default:
 		usage()
 		os.Exit(2)
+	}
+}
+
+// runTrayCmd 托盘常驻模式：收件箱监听 + 托盘图标 + 气泡通知。
+func runTrayCmd(args []string) {
+	fs := flag.NewFlagSet("tray", flag.ExitOnError)
+	cfg := defaultTrayConfig()
+	fs.StringVar(&cfg.Inbox, "inbox", cfg.Inbox, "inbox dir, new alert JSON here is auto-diagnosed")
+	fs.StringVar(&cfg.Reports, "reports", cfg.Reports, "reports dir")
+	fs.StringVar(&cfg.Evidence, "evidence", cfg.Evidence, "evidence dir")
+	fs.StringVar(&cfg.DemoAlert, "demo-alert", cfg.DemoAlert, "alert used by tray menu action")
+	fs.StringVar(&cfg.Image, "image", cfg.Image, "sandbox image")
+	fs.StringVar(&cfg.ExecMode, "exec", cfg.ExecMode, "executor: docker | mock")
+	fs.StringVar(&cfg.Mode, "mode", cfg.Mode, "dispatch: react | workflow | plan")
+	fs.Float64Var(&cfg.MatchScore, "match-score", cfg.MatchScore, "runbook retrieval hit threshold")
+	fs.IntVar(&cfg.MaxSteps, "max-steps", cfg.MaxSteps, "react loop step cap")
+	fs.Parse(args)
+
+	if err := runTray(cfg); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
 	}
 }
 
@@ -177,6 +208,7 @@ Usage:
   akira demo                                                    # zero-config smoke run (mock LLM + mock sandbox)
   akira diagnose --alert <alert.json> [flags]
   akira compare  --alert <alert.json> [flags]
+  akira tray     [flags]                                        # tray-resident mode (Windows): inbox watcher + balloon notify
   akira help                                                    # show this help
 
 Examples:

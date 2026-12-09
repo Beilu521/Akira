@@ -39,6 +39,21 @@ akira compare --alert examples/alert.json                # 三种模式同输入
 go run . demo
 ```
 
+## 托盘常驻模式（Windows）
+
+```bash
+# 无控制台二进制：双击启动 → 右下角托盘出现 AKIRA 图标，无需保留终端
+go build -ldflags "-H windowsgui" -o akira-tray.exe .
+
+# 拉起（也可从 PowerShell：Start-Process .\akira-tray.exe）
+.\akira-tray.exe                     # 无参数自动进托盘
+.\akira-tray.exe tray --exec mock    # 显式托盘 + mock 沙箱
+```
+
+行为：每 5 秒轮询 `alerts/` 目录，新增告警 JSON 自动诊断，报告落 `reports/`，托盘气泡通知。
+右键菜单：立即诊断（示例告警）/ 打开报告目录 / 退出。退出唯一入口 = 菜单「退出」。
+窗口进程被强杀时托盘图标会残留，鼠标悬停即消失（Windows 行为，无需处理）。
+
 接真实 LLM（OpenAI 兼容接口）：`OCAGENT_BASE_URL` / `OCAGENT_API_KEY` / `OCAGENT_MODEL`
 
 ## 测试
