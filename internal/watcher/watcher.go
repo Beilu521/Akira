@@ -26,6 +26,19 @@ func splitLines(pending, data string) (lines []string, newPending string) {
 	return lines, data[idx+1:]
 }
 
+// sendLines 把一批行送入输出队列;ctx 取消时立即返回 false,调用方据此退出生产循环。
+// 这是 A07 的修复点:发送永远不能脱离 ctx 的控制。
+func sendLines(ctx context.Context, out chan<- string, lines []string) bool {
+	for _, ln := range lines {
+		select {
+		case out <- ln:
+		case <-ctx.Done():
+			return false
+		}
+	}
+	return true
+}
+
 // Watcher 轮询式 tail -f:像 tail -f 一样持续产出日志文件新增的行
 //
 // 设计取舍(计划书阶段4B):
@@ -133,8 +146,10 @@ func (w *Watcher) Tail(ctx context.Context, fromStart bool) (<-chan string, erro
 					offset += int64(n)
 					var lines []string
 					lines, pending = splitLines(pending, string(buf[:n]))
-					for _, ln := range lines {
-						out <- ln
+					// 发送必须可取消:满队列且下游停读时,裸发送会永远阻塞,
+					// ctx.Done 永远轮不到 —— goroutine 泄漏(A07)
+					if !sendLines(ctx, out, lines) {
+						return
 					}
 				}
 				// ReadAt 读满 n==len(buf) 时 err==nil;提前到 EOF 才有 err,这里读的范围
