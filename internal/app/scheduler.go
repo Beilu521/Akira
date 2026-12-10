@@ -18,6 +18,7 @@ import (
 	"akira-reference/internal/diagnosis"
 	"akira-reference/internal/executor"
 	"akira-reference/internal/llm"
+	"akira-reference/internal/metrics"
 	"akira-reference/internal/model"
 	"akira-reference/internal/storage"
 )
@@ -189,10 +190,17 @@ func (s *Scheduler) execute(ctx context.Context, job *model.Job) {
 	dur := time.Since(start)
 	if err != nil {
 		code, retryable := classifyDiagError(err)
+		terminal := !retryable || job.Attempt >= s.cfg.MaxAttempts
+		status := "failed"
+		if !terminal {
+			status = "retry_wait"
+		}
 		s.log("[scheduler] job %s attempt %d 失败(%s, %v): %v", job.ID, job.Attempt, code, retryable, err)
 		if ferr := s.store.FailJob(job.ID, s.owner, job.Attempt, code, retryable, s.cfg.Backoff, s.cfg.MaxAttempts, time.Now()); ferr != nil {
 			s.log("[scheduler] job %s 失败写回被拒: %v", job.ID, ferr)
+			return
 		}
+		metrics.PlatformIncidentsTotal.WithLabelValues(status).Inc()
 		return
 	}
 	payload, _ := json.Marshal(res.Report)
@@ -203,6 +211,7 @@ func (s *Scheduler) execute(ctx context.Context, job *model.Job) {
 				s.log("[scheduler] job %s needs_review 写回被拒: %v", job.ID, nerr)
 				return
 			}
+			s.recordMetrics("needs_review", m, dur)
 			s.log("[scheduler] job %s needs_review: %s", job.ID, strings.Join(issues, "; "))
 			return
 		}
@@ -211,8 +220,16 @@ func (s *Scheduler) execute(ctx context.Context, job *model.Job) {
 		s.log("[scheduler] job %s 完成写回被拒(迟到结果): %v", job.ID, cerr)
 		return
 	}
+	s.recordMetrics("succeeded", m, dur)
 	s.log("[scheduler] job %s succeeded mode=%s llm=%d tools=%d steps=%d 耗时=%s",
 		job.ID, res.Mode, m.LLMCalls.Load(), m.ToolCalls.Load(), m.Steps.Load(), dur.Round(time.Millisecond))
+}
+
+// recordMetrics 打点:诊断耗时分布、LLM 调用计数、事件终态计数。
+func (s *Scheduler) recordMetrics(result string, m *diagnosis.Metrics, dur time.Duration) {
+	metrics.PlatformDiagnosisDuration.WithLabelValues(s.cfg.Mode, result).Observe(dur.Seconds())
+	metrics.PlatformLLMCallsTotal.WithLabelValues(s.cfg.Mode).Add(float64(m.LLMCalls.Load()))
+	metrics.PlatformIncidentsTotal.WithLabelValues(result).Inc()
 }
 
 // classifyDiagError 把诊断错误分类为错误码与可重试性:

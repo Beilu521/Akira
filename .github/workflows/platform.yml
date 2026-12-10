@@ -1,0 +1,57 @@
+name: platform-ci
+
+# 平台链路(阶段2-6 新代码)的持续验证:格式 → vet → 全量测试(race) → 构建。
+# 旧链路仍走 .github/workflows/ci.yml,两者并存互不影响。
+
+on:
+  push:
+    branches: [develop, main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: gofmt(禁止未格式化代码)
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "以下文件未通过 gofmt:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go test(race)
+        run: go test -race ./...
+
+      - name: go build
+        run: go build ./...
+
+      - name: 冒烟:Lite 全离线闭环(demo 配置临时目录)
+        run: |
+          go build -o /tmp/akira ./cmd/akira
+          mkdir -p /tmp/akira-demo/configs /tmp/akira-demo/examples/platform
+          cat > /tmp/akira-demo/configs/platform.yaml <<'EOF'
+          mode: lite
+          storage:
+            path: data/akira.db
+          watch:
+            paths: [../app.log]
+            from_start: true
+          EOF
+          printf '2026-12-08 09:14:01 ERROR [disk] write /data: no space left on device\n' > /tmp/akira-demo/app.log
+          /tmp/akira start --config /tmp/akira-demo/configs/platform.yaml &
+          sleep 8
+          /tmp/akira stop --data-dir /tmp/akira-demo/data
+          /tmp/akira status --data-dir /tmp/akira-demo/data | tee /tmp/status.out
+          grep -q "succeeded" /tmp/status.out

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"time"
 
+	"akira-reference/internal/metrics"
 	"akira-reference/internal/model"
 )
 
@@ -59,6 +60,7 @@ func (s *Scheduler) SubmitAlert(a model.Alert) (incidentID string, merged bool, 
 	}
 	if !merged {
 		s.Wake()
+		metrics.PlatformIncidentsTotal.WithLabelValues("queued").Inc()
 	}
 	return inc.ID, merged, nil
 }

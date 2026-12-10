@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strings"
 
+	"akira-reference/internal/metrics"
 	"akira-reference/internal/model"
 )
 
@@ -90,6 +91,7 @@ func CaptureSet(sourcePath, rootDir string) (*Set, error) {
 		Bytes:        size,
 		Lines:        lines,
 	}
+	metrics.PlatformEvidenceSnapshotBytes.Add(float64(size))
 
 	set := &Set{ID: snapID, Root: setDir, items: []Item{item}}
 	// 原子发布清单:先写临时文件,校验完成后改名 —— 临时快照不会被 worker 读取

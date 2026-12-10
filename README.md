@@ -253,6 +253,53 @@ docker build -t akira . && docker run --rm -v /var/log:/logs akira watch /logs/a
 
 ---
 
+## 🧩 平台链路(阶段 2-6,新)
+
+在旧链路之外,仓库新增了一条**事件驱动**的诊断平台链路(旧命令全部保留,互不影响):
+
+```
+日志流 ─► 规则检测 ─► Incident(指纹归并) ─► Job(可靠队列:条件领取/租约/重试)
+                                              ─► 诊断引擎(react/workflow/plan)
+                                              ─► 证据快照(哈希/原子发布) ─► 报告(校验/needs_review)
+```
+
+### 一键 Lite(零网络、无 Docker、离线可跑)
+
+```bash
+go build -o akira ./cmd/akira
+cp configs/platform.example.yaml configs/platform.yaml
+./akira start --config configs/platform.yaml        # 前台阻塞,采集→检测→诊断→报告
+./akira status --data-dir configs/data              # 运行状态 + 事件历史(重启后仍可查)
+./akira stop  --data-dir configs/data               # token 校验的优雅停机
+```
+
+- `--lite` 硬策略:有真实凭据也**零外呼**,禁止 Docker 与外部服务端;
+- 完整用法 / 升级 / 回滚:[docs/deploy.md](docs/deploy.md);
+- 三闸门 / 动作白名单 / 证据哈希 / 凭据边界:[docs/security.md](docs/security.md)。
+
+### 平台命令
+
+| 命令 | 作用 |
+|------|------|
+| `akira diagnose --alert <file> --exec mock --llm mock` | 单条告警 → 沙箱取证 → JSON 报告(三模式:`--mode react\|workflow\|plan`) |
+| `akira start/stop/status` | 平台实例生命周期(实例锁 + 控制 token) |
+
+### 测试分层(平台链路)
+
+| 层 | 位置 | 覆盖 |
+|----|------|------|
+| 库单测 | `internal/{runbook,executor,evidence,diagnosis,llm,model,storage}` | 检索排序、闸门参数、退出码语义、洪水限界、迁移幂等、报告校验 |
+| 协议/契约 | `internal/llm`(httptest)、`internal/diagnosis`(脚本化 LLM) | 工具调用 ID 回显、重试语义、三模式对照 |
+| 存储并发 | `internal/storage`(race ×2) | 并发领取互斥、迟到结果拒绝、租约恢复、needs_review |
+| 装配端到端 | `internal/app`(Lite 闭环) | 配置校验、凭据免疫、追加行 tail、崩溃恢复、停机取消、锁互斥 |
+| CI | `.github/workflows/platform.yml` | gofmt → vet → race 全量 → 构建 → Lite 冒烟闭环 |
+
+平台指标(serve / full+`server.enabled` 暴露):`akira_platform_incidents_total`、
+`akira_platform_diagnosis_duration_seconds`、`akira_platform_llm_calls_total`、
+`akira_platform_evidence_snapshot_bytes_total`。
+
+---
+
 ## 🧭 文档导航
 
 | 文档 | 适合谁 | 讲了什么 |

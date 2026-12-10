@@ -15,6 +15,7 @@ import (
 
 	"akira-reference/internal/detector"
 	"akira-reference/internal/diagnosis"
+	"akira-reference/internal/metrics"
 	"akira-reference/internal/model"
 	"akira-reference/internal/storage"
 	"akira-reference/internal/watcher"
@@ -32,6 +33,8 @@ type Runtime struct {
 	sched    *Scheduler
 	detector *detector.HotEngine
 	logf     func(format string, args ...any)
+	// metricsStop 关闭可选的 /metrics HTTP 端点(full + server.enabled;Lite 恒为 nil)
+	metricsStop func()
 }
 
 // SetLogf 注入过程日志;未设置时静默。
@@ -148,6 +151,17 @@ func StartRuntime(cfg *Config, creds Credentials) (*Runtime, error) {
 	})
 
 	lock.DbPath = dbPath
+	// 可选 /metrics 端点:Lite 恒关闭(硬策略),full + server.enabled 才启动
+	if cfg.Server.Enabled {
+		stopMetrics, err := metrics.StartServer(cfg.Server.Addr)
+		if err != nil {
+			_ = store.Close()
+			_ = release()
+			return nil, fmt.Errorf("启动指标端点失败: %w", err)
+		}
+		rt.metricsStop = stopMetrics
+		rt.log("[runtime] 指标端点: http://%s/metrics", cfg.Server.Addr)
+	}
 	rt.log("[runtime] ready mode=%s llm=%s executor=%s data=%s rules=%d watch=%d",
 		cfg.Mode, actualMode, cfg.Executor.Type, dbPath, len(rules), len(cfg.Watch.Paths))
 	return rt, nil
@@ -254,9 +268,12 @@ func (r *Runtime) Run(ctx context.Context) error {
 	// 2. 停领取:调度器取消本实例在途任务并等待 workers 全部退出
 	scancel()
 	<-schedDone
-	// 3. 关闭 DB → 释放锁 → 清理停止请求
+	// 3. 关闭 DB → 关闭指标端点 → 释放锁 → 清理停止请求
 	if err := r.store.Close(); err != nil {
 		r.log("[runtime] 关闭存储失败: %v", err)
+	}
+	if r.metricsStop != nil {
+		r.metricsStop()
 	}
 	_ = r.release()
 	clearStopRequest(r.cfg.DataDir())
