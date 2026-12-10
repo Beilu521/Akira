@@ -1,0 +1,111 @@
+package storage
+
+// 编号迁移框架:版本写入 schema_migrations,禁止依赖 duplicate column 错误字符串判断列存在。
+// 旧表(alerts/knowledge/stats)由 New() 的 IF NOT EXISTS 兼容创建,保留只读;
+// 平台新表(Incident/Job/Attempt/Report)由编号迁移负责,后续版本递增追加。
+
+import (
+	"database/sql"
+	"fmt"
+	"time"
+)
+
+type migration struct {
+	version int
+	stmts   []string
+}
+
+// migrations 从 1 开始严格递增;已应用的最大版本之后的按序执行。
+var migrations = []migration{
+	{
+		version: 1,
+		stmts: []string{
+			`CREATE TABLE IF NOT EXISTS incidents (
+				id             TEXT PRIMARY KEY,
+				schema_version INTEGER NOT NULL,
+				source_id      TEXT NOT NULL DEFAULT '',
+				rule_id        TEXT NOT NULL DEFAULT '',
+				fingerprint    TEXT NOT NULL,
+				severity       TEXT NOT NULL DEFAULT '',
+				title          TEXT NOT NULL DEFAULT '',
+				first_seen_ms  INTEGER NOT NULL,
+				last_seen_ms   INTEGER NOT NULL,
+				count          INTEGER NOT NULL DEFAULT 1,
+				status         TEXT NOT NULL DEFAULT 'queued',
+				version        INTEGER NOT NULL DEFAULT 1
+			)`,
+			`CREATE INDEX IF NOT EXISTS idx_incidents_fingerprint ON incidents(fingerprint)`,
+			`CREATE INDEX IF NOT EXISTS idx_incidents_status ON incidents(status, last_seen_ms)`,
+			`CREATE TABLE IF NOT EXISTS diagnosis_jobs (
+				id             TEXT PRIMARY KEY,
+				incident_id    TEXT NOT NULL REFERENCES incidents(id),
+				state          TEXT NOT NULL DEFAULT 'queued',
+				next_run_at_ms INTEGER NOT NULL DEFAULT 0,
+				lease_until_ms INTEGER NOT NULL DEFAULT 0,
+				owner          TEXT NOT NULL DEFAULT '',
+				attempt        INTEGER NOT NULL DEFAULT 0,
+				version        INTEGER NOT NULL DEFAULT 1,
+				last_error_code TEXT NOT NULL DEFAULT '',
+				created_ms     INTEGER NOT NULL,
+				updated_ms     INTEGER NOT NULL
+			)`,
+			`CREATE INDEX IF NOT EXISTS idx_jobs_due ON diagnosis_jobs(state, next_run_at_ms)`,
+			`CREATE TABLE IF NOT EXISTS diagnosis_attempts (
+				id         INTEGER PRIMARY KEY AUTOINCREMENT,
+				job_id     TEXT NOT NULL,
+				attempt_no INTEGER NOT NULL,
+				error_code TEXT NOT NULL DEFAULT '',
+				created_ms INTEGER NOT NULL,
+				UNIQUE(job_id, attempt_no)
+			)`,
+			`CREATE TABLE IF NOT EXISTS reports (
+				id             INTEGER PRIMARY KEY AUTOINCREMENT,
+				job_id         TEXT NOT NULL,
+				attempt_no     INTEGER NOT NULL,
+				schema_version INTEGER NOT NULL DEFAULT 1,
+				payload        TEXT NOT NULL,
+				validation     TEXT NOT NULL DEFAULT '',
+				created_ms     INTEGER NOT NULL,
+				UNIQUE(job_id, attempt_no)
+			)`,
+		},
+	},
+}
+
+// applyMigrations 幂等应用全部未执行迁移;每个版本一个事务。
+func applyMigrations(db *sql.DB) error {
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS schema_migrations (
+		version INTEGER PRIMARY KEY,
+		applied_at TEXT NOT NULL
+	)`); err != nil {
+		return fmt.Errorf("建 schema_migrations 失败: %w", err)
+	}
+	var applied int
+	if err := db.QueryRow(`SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&applied); err != nil {
+		return fmt.Errorf("读取迁移版本失败: %w", err)
+	}
+	for _, m := range migrations {
+		if m.version <= applied {
+			continue
+		}
+		tx, err := db.Begin()
+		if err != nil {
+			return fmt.Errorf("迁移 %d 开事务失败: %w", m.version, err)
+		}
+		for _, stmt := range m.stmts {
+			if _, err := tx.Exec(stmt); err != nil {
+				tx.Rollback()
+				return fmt.Errorf("迁移 %d 执行失败: %w", m.version, err)
+			}
+		}
+		if _, err := tx.Exec(`INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`,
+			m.version, time.Now().UTC().Format(time.RFC3339)); err != nil {
+			tx.Rollback()
+			return fmt.Errorf("迁移 %d 记录版本失败: %w", m.version, err)
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("迁移 %d 提交失败: %w", m.version, err)
+		}
+	}
+	return nil
+}

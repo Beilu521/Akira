@@ -1,0 +1,219 @@
+package app
+
+// Scheduler:可靠诊断调度(手册 §5.4/§7.5)。
+// 提交路径:Incident+Job 同事务落库 → 非阻塞唤醒 channel(满则丢信号,任务留在数据库);
+// 工作路径:条件领取 → 事务外执行 LLM/沙箱 → owner/attempt 校验写回 → 补扫器按时间兜底。
+// 至少一次执行 + 幂等写回,不宣称对外部 LLM 的端到端 exactly-once。
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"sync"
+	"time"
+
+	"akira-reference/internal/diagnosis"
+	"akira-reference/internal/executor"
+	"akira-reference/internal/llm"
+	"akira-reference/internal/model"
+	"akira-reference/internal/storage"
+)
+
+// SchedulerConfig 调度参数(手册 §6.3 diagnosis 段)。
+type SchedulerConfig struct {
+	Mode            string        // 诊断模式: react | workflow | plan
+	Workers         int           // 并发 worker 数(默认 1)
+	QueueCapacity   int           // 唤醒 channel 容量(队满只丢信号,不丢任务)
+	Timeout         time.Duration // 单次诊断总时限
+	MaxAttempts     int64         // 最大尝试次数
+	Lease           time.Duration // 任务租约时长(需大于心跳周期)
+	Backoff         time.Duration // 可重试失败的再排延迟
+	AggregateWindow time.Duration // 同指纹事件归并窗口
+	SweepInterval   time.Duration // 补扫周期(租约恢复 + 到期兜底)
+}
+
+// Scheduler 依赖注入的调度器。
+type Scheduler struct {
+	store *storage.SQLiteStore
+	eng   *diagnosis.Engine
+	cfg   SchedulerConfig
+	owner string
+	wake  chan struct{}
+	wg    sync.WaitGroup
+	logf  func(format string, args ...any)
+}
+
+// NewScheduler 构造调度器;owner 标识本实例(租约与取消都按 owner 隔离)。
+func NewScheduler(store *storage.SQLiteStore, eng *diagnosis.Engine, cfg SchedulerConfig) *Scheduler {
+	if cfg.Workers <= 0 {
+		cfg.Workers = 1
+	}
+	if cfg.QueueCapacity <= 0 {
+		cfg.QueueCapacity = 64
+	}
+	if cfg.Timeout <= 0 {
+		cfg.Timeout = 120 * time.Second
+	}
+	if cfg.MaxAttempts <= 0 {
+		cfg.MaxAttempts = 3
+	}
+	if cfg.Lease <= 0 {
+		cfg.Lease = 60 * time.Second
+	}
+	if cfg.Backoff <= 0 {
+		cfg.Backoff = 5 * time.Second
+	}
+	if cfg.AggregateWindow <= 0 {
+		cfg.AggregateWindow = 2 * time.Second
+	}
+	if cfg.SweepInterval <= 0 {
+		cfg.SweepInterval = time.Second
+	}
+	host, _ := os.Hostname()
+	return &Scheduler{
+		store: store,
+		eng:   eng,
+		cfg:   cfg,
+		owner: fmt.Sprintf("%s-%d", host, os.Getpid()),
+		wake:  make(chan struct{}, cfg.QueueCapacity),
+	}
+}
+
+// SetLogf 注入过程日志;未设置时静默。
+func (s *Scheduler) SetLogf(f func(format string, args ...any)) { s.logf = f }
+
+func (s *Scheduler) log(format string, args ...any) {
+	if s.logf != nil {
+		s.logf(format, args...)
+	}
+}
+
+// Wake 非阻塞唤醒一个 worker;channel 满时丢弃信号 —— 任务已在数据库,补扫器会兜底。
+func (s *Scheduler) Wake() {
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
+}
+
+// Run 阻塞运行:启动 workers 与补扫器,ctx 取消后停领取、取消在途任务、等待全部退出。
+func (s *Scheduler) Run(ctx context.Context) error {
+	// 重启/接管前先回收过期租约(手册 §5.4):崩溃 worker 的任务回到队列
+	if _, err := s.store.RecoverExpiredLeases(time.Now()); err != nil {
+		s.log("[scheduler] 启动租约恢复失败: %v", err)
+	}
+	sweep := time.NewTicker(s.cfg.SweepInterval)
+	defer sweep.Stop()
+	sweepC := make(chan struct{})
+	go func() {
+		for range sweep.C {
+			if _, err := s.store.RecoverExpiredLeases(time.Now()); err != nil {
+				s.log("[scheduler] 租约恢复失败: %v", err)
+			}
+			select {
+			case sweepC <- struct{}{}:
+			default:
+			}
+		}
+	}()
+
+	for i := 0; i < s.cfg.Workers; i++ {
+		s.wg.Add(1)
+		go s.worker(ctx, sweepC)
+	}
+
+	<-ctx.Done()
+	// 停止顺序:停领取(worker 退出循环)→ 取消本实例在途任务 → 等待退出
+	s.CancelInFlight()
+	s.wg.Wait()
+	return ctx.Err()
+}
+
+// CancelInFlight 取消本实例 owner 的全部在途任务(数据库不可写时返回错误,不静默)。
+func (s *Scheduler) CancelInFlight() (int64, error) {
+	return s.store.CancelOwnerJobs(s.owner)
+}
+
+func (s *Scheduler) worker(ctx context.Context, sweepC <-chan struct{}) {
+	defer s.wg.Done()
+	for ctx.Err() == nil {
+		job, err := s.store.ClaimJob(s.owner, time.Now(), s.cfg.Lease)
+		switch {
+		case err == nil:
+			s.execute(ctx, job)
+		case errors.Is(err, storage.ErrNoJob):
+			select {
+			case <-ctx.Done():
+			case <-s.wake:
+			case <-sweepC:
+			}
+		default:
+			s.log("[scheduler] 领取失败,稍后重试: %v", err)
+			select {
+			case <-ctx.Done():
+			case <-time.After(500 * time.Millisecond):
+			}
+		}
+	}
+}
+
+// execute 事务外执行诊断,结果经 owner/attempt 校验写回。
+func (s *Scheduler) execute(ctx context.Context, job *model.Job) {
+	jobCtx, cancel := context.WithTimeout(ctx, s.cfg.Timeout)
+	defer cancel()
+
+	inc, err := s.store.GetIncident(job.IncidentID)
+	if err != nil {
+		s.log("[scheduler] job %s 事件缺失: %v", job.ID, err)
+		_ = s.store.FailJob(job.ID, s.owner, job.Attempt, "incident_missing", false, 0, s.cfg.MaxAttempts, time.Now())
+		return
+	}
+	dAlert := diagnosis.Alert{
+		ID:       inc.ID,
+		Severity: inc.Severity,
+		Title:    inc.Title,
+		Source:   inc.SourceID,
+		Detail:   inc.Title,
+		Time:     time.UnixMilli(inc.LastSeenMS).UTC().Format(time.RFC3339),
+	}
+	start := time.Now()
+	res, m, err := s.eng.Diagnose(jobCtx, s.cfg.Mode, dAlert)
+	dur := time.Since(start)
+	if err != nil {
+		code, retryable := classifyDiagError(err)
+		s.log("[scheduler] job %s attempt %d 失败(%s, %v): %v", job.ID, job.Attempt, code, retryable, err)
+		if ferr := s.store.FailJob(job.ID, s.owner, job.Attempt, code, retryable, s.cfg.Backoff, s.cfg.MaxAttempts, time.Now()); ferr != nil {
+			s.log("[scheduler] job %s 失败写回被拒: %v", job.ID, ferr)
+		}
+		return
+	}
+	payload, _ := json.Marshal(res.Report)
+	if cerr := s.store.CompleteJob(job.ID, s.owner, job.Attempt, int64(model.IncidentSchemaVersion), string(payload)); cerr != nil {
+		s.log("[scheduler] job %s 完成写回被拒(迟到结果): %v", job.ID, cerr)
+		return
+	}
+	s.log("[scheduler] job %s succeeded mode=%s llm=%d tools=%d steps=%d 耗时=%s",
+		job.ID, res.Mode, m.LLMCalls.Load(), m.ToolCalls.Load(), m.Steps.Load(), dur.Round(time.Millisecond))
+}
+
+// classifyDiagError 把诊断错误分类为错误码与可重试性:
+// LLM 5xx/429 与临时 Docker 不可用可重试;超时、取消、政策拒绝、参数错误不重试。
+func classifyDiagError(err error) (code string, retryable bool) {
+	var apiErr *llm.APIError
+	if errors.As(err, &apiErr) {
+		return fmt.Sprintf("llm_%d", apiErr.StatusCode), apiErr.Retryable()
+	}
+	var rf *executor.RunnerFailureError
+	if errors.As(err, &rf) {
+		return fmt.Sprintf("runner_%d", rf.Code), true
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "timeout", false
+	}
+	if errors.Is(err, context.Canceled) {
+		return "canceled", false
+	}
+	return "internal", false
+}
