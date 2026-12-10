@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os/exec"
 	"regexp"
@@ -61,31 +62,102 @@ type Executor interface {
 }
 
 // DockerExecutor 逐元素传参给 exec,不经 shell 拼接,注入面收敛于 sh -c 字符串。
-type DockerExecutor struct{}
-
-func (DockerExecutor) Run(ctx context.Context, argv []string) (string, error) {
-	var stdout, stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err := cmd.Run(); err != nil {
-		if ctx.Err() != nil {
-			return combineOut(&stdout, &stderr), fmt.Errorf("forensic command killed by timeout: %w", ctx.Err())
-		}
-		if _, ok := err.(*exec.ExitError); ok {
-			// 非零退出码不等于失败:grep 无匹配(exit 1)是正常取证结果
-			return combineOut(&stdout, &stderr), nil
-		}
-		return combineOut(&stdout, &stderr), err
-	}
-	return combineOut(&stdout, &stderr), nil
+// DockerExecutor 通过 docker run 一次性容器执行取证命令;MaxOut 为每路输出硬上限。
+type DockerExecutor struct {
+	MaxOut int64
 }
 
-func combineOut(stdout, stderr *bytes.Buffer) string {
-	out := stdout.String()
-	if stderr.Len() > 0 {
-		out += "\n[stderr] " + stderr.String()
+// DefaultOutputLimit 是每路输出( stdout/stderr 各自计)的流式硬上限。
+const DefaultOutputLimit int64 = 64 << 10
+
+// ErrOutputFlood 表示输出超过捕获上限,进程已被终止;证据不完整,非重试错误。
+var ErrOutputFlood = errors.New("output exceeded capture limit, process terminated")
+
+// RunnerFailureError 标记运行器层失败:docker run 自身/镜像/可执行文件问题,
+// 与容器内命令的业务性非零退出(如 grep 无匹配)语义不同,上层依赖它触发 replan。
+type RunnerFailureError struct{ Code int }
+
+func (e *RunnerFailureError) Error() string {
+	return fmt.Sprintf("sandbox runner failed (exit %d): docker/image/exec-level failure", e.Code)
+}
+
+// isRunnerFailure 判断退出码是否属于运行器层失败:
+// 125 docker run 自身失败;126 命令不可执行;127 命令不存在。
+func isRunnerFailure(code int) bool {
+	return code == 125 || code == 126 || code == 127
+}
+
+// limitWriter 是流式硬上限缓冲:写满即丢弃后续字节并终止进程,
+// 保证宿主内存不随容器输出洪水增长(闸门 3 前置,替换无界 bytes.Buffer)。
+type limitWriter struct {
+	max    int64
+	n      int64
+	buf    bytes.Buffer
+	cmd    *exec.Cmd
+	killed bool
+}
+
+func (w *limitWriter) Write(p []byte) (int, error) {
+	if w.n >= w.max {
+		w.terminate()
+		return len(p), nil
+	}
+	remain := w.max - w.n
+	chunk := p
+	if int64(len(chunk)) > remain {
+		chunk = chunk[:remain]
+	}
+	w.buf.Write(chunk)
+	w.n += int64(len(chunk))
+	if w.n >= w.max {
+		w.terminate() // 达到上限即终止,不再吸收任何后续输出
+	}
+	return len(p), nil
+}
+
+func (w *limitWriter) terminate() {
+	if !w.killed && w.cmd.Process != nil {
+		w.killed = true
+		_ = w.cmd.Process.Kill()
+	}
+}
+
+func combineOut(wOut, wErr *limitWriter) string {
+	out := wOut.buf.String()
+	if wErr.buf.Len() > 0 {
+		out += "\n[stderr] " + wErr.buf.String()
 	}
 	return out
+}
+
+func (d DockerExecutor) Run(ctx context.Context, argv []string) (string, error) {
+	limit := d.MaxOut
+	if limit <= 0 {
+		limit = DefaultOutputLimit
+	}
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	wOut := &limitWriter{max: limit, cmd: cmd}
+	wErr := &limitWriter{max: limit, cmd: cmd}
+	cmd.Stdout, cmd.Stderr = wOut, wErr
+	if err := cmd.Run(); err != nil {
+		if wOut.killed || wErr.killed {
+			return combineOut(wOut, wErr), fmt.Errorf("%w (limit %d bytes/stream)", ErrOutputFlood, limit)
+		}
+		if ctx.Err() != nil {
+			return combineOut(wOut, wErr), fmt.Errorf("forensic command killed by timeout: %w", ctx.Err())
+		}
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			code := ee.ExitCode()
+			if isRunnerFailure(code) {
+				return combineOut(wOut, wErr), &RunnerFailureError{Code: code}
+			}
+			// 容器内命令的正常非零退出:不是失败,但退出码是证据的一部分,显式标注。
+			return combineOut(wOut, wErr) + fmt.Sprintf("\n[command exit code: %d]", code), nil
+		}
+		return combineOut(wOut, wErr), err
+	}
+	return combineOut(wOut, wErr), nil
 }
 
 // MockExecutor 记录每次 argv 供测试断言闸门 2 参数,返回剧本化输出。
