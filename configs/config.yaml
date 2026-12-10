@@ -1,0 +1,53 @@
+# Akira 参考实现 - 本地真实配置(已 gitignore,不入库)
+llm:
+  base_url: "https://token.sensenova.cn/v1"
+  api_key: "sk-l6l6lVLNPNWP93qtV29ilyYMsnhZUHrt"
+  model: "sensenova-6.8-flash-lite"
+  temperature: 0.2
+  max_tokens: 2000
+  timeout_seconds: 60
+  max_retries: 1
+
+agent:
+  max_iterations: 10
+  timeout: 300
+
+watcher:
+  poll_interval_ms: 500
+
+detector:
+  rules:
+    - id: docker_oom
+      pattern: "docker.*OOM|OOMKilled"
+      component: docker
+      severity: critical
+      suggestion: "容器内存不足,检查内存限制和内存泄漏"
+    - id: kubelet_crash
+      pattern: "CrashLoopBackOff"
+      component: kubelet
+      severity: critical
+      suggestion: "Pod 反复崩溃,查容器启动日志和退出码"
+    - id: nginx_5xx
+      pattern: "nginx.*(502|503|504)([^.0-9]|$)"
+      component: nginx
+      severity: warning
+      suggestion: "网关 5xx,查上游服务和连接池"
+
+alert:
+  cooldown_seconds: 300
+  aggregate_window_seconds: 0
+  wecom_webhook_url: ""
+  feishu_webhook_url: ""
+  feishu_secret: ""
+  webhook_url: ""
+
+storage:
+  enabled: true
+  path: "alerts.db"
+
+knowledge:
+  auto_save: true
+  embedding_model: ""
+
+metrics:
+  addr: ""
