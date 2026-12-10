@@ -61,7 +61,7 @@ func runTray(cfg trayConfig) error {
 			return fmt.Errorf("create dir %s: %w", d, err)
 		}
 	}
-	eng, _, err := buildEngine(cfg.Image, cfg.Evidence, cfg.ExecMode, cfg.MatchScore, cfg.MaxSteps)
+	eng, _, err := buildEngine(cfg.Image, cfg.Evidence, cfg.ExecMode, "auto", cfg.MatchScore, cfg.MaxSteps)
 	if err != nil {
 		return err
 	}

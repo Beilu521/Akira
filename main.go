@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -62,10 +63,15 @@ func runTrayCmd(args []string) {
 	}
 }
 
-// runDemo 零配置冒烟入口：内置示例告警 + 全 mock，clone 后一条命令看全链路。
+// runDemo 零配置冒烟入口：内置示例告警 + 全 mock,clone 后一条命令看全链路。
+// demo 硬编码 mock LLM + mock 沙箱:即使环境残留真实凭据也绝不外呼(A12 Lite 约束)。
 // 用户附加参数（如 --mode plan）在后面覆盖默认值。
 func runDemo(args []string) {
-	runDiagnose(append([]string{"--alert", "examples/alert.json", "--exec", "mock"}, args...))
+	runDiagnose(demoDefaults(args))
+}
+
+func demoDefaults(extra []string) []string {
+	return append([]string{"--alert", "examples/alert.json", "--exec", "mock", "--llm", "mock"}, extra...)
 }
 
 // runDiagnose 按单一模式执行一次诊断并输出报告。
@@ -76,6 +82,7 @@ func runDiagnose(args []string) {
 	evidenceDir := fs.String("evidence", "examples/evidence", "evidence dir, mounted read-only at /evidence")
 	image := fs.String("image", "alpine:3.20", "sandbox image")
 	execMode := fs.String("exec", "docker", "executor: docker | mock")
+	llmFlag := fs.String("llm", "auto", "llm client: mock | real | auto (env-driven; mock 硬离线)")
 	mode := fs.String("mode", "workflow", "dispatch: react | workflow | plan")
 	matchScore := fs.Float64("match-score", 0.2, "runbook retrieval hit threshold")
 	maxSteps := fs.Int("max-steps", 8, "react loop step cap")
@@ -92,7 +99,7 @@ func runDiagnose(args []string) {
 		os.Exit(2)
 	}
 
-	eng, llmMode, err := buildEngine(*image, *evidenceDir, *execMode, *matchScore, *maxSteps)
+	eng, llmMode, err := buildEngine(*image, *evidenceDir, *execMode, *llmFlag, *matchScore, *maxSteps)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
@@ -115,6 +122,7 @@ func runCompare(args []string) {
 	evidenceDir := fs.String("evidence", "examples/evidence", "evidence dir")
 	image := fs.String("image", "alpine:3.20", "sandbox image")
 	execMode := fs.String("exec", "docker", "executor: docker | mock")
+	llmFlag := fs.String("llm", "auto", "llm client: mock | real | auto (env-driven; mock 硬离线)")
 	matchScore := fs.Float64("match-score", 0.2, "runbook retrieval hit threshold")
 	maxSteps := fs.Int("max-steps", 8, "react loop step cap")
 	fs.Parse(args)
@@ -129,7 +137,7 @@ func runCompare(args []string) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
-	eng, _, err := buildEngine(*image, *evidenceDir, *execMode, *matchScore, *maxSteps)
+	eng, _, err := buildEngine(*image, *evidenceDir, *execMode, *llmFlag, *matchScore, *maxSteps)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
@@ -151,15 +159,31 @@ func runCompare(args []string) {
 }
 
 // buildEngine 显式装配全部依赖:LLM、执行器、沙箱工具、检索器。
-func buildEngine(image, evidenceDir, execMode string, matchScore float64, maxSteps int) (*Engine, string, error) {
-	cfg := loadLLMConfig()
+// llmMode 三档:mock=硬离线(不读凭据);real=缺凭据直接报错(不静默降级);
+// auto=按环境变量选择(旧行为)。演示入口 demoDefaults 固定传 mock。
+func buildEngine(image, evidenceDir, execMode, llmMode string, matchScore float64, maxSteps int) (*Engine, string, error) {
 	var llm LLM
-	llmMode := "mock"
-	if cfg.APIKey != "" && cfg.BaseURL != "" {
+	switch llmMode {
+	case "mock":
+		llm = NewMockLLM() // 显式 mock:不读取凭据环境,零外呼
+	case "real":
+		cfg := loadLLMConfig()
+		if cfg.APIKey == "" || cfg.BaseURL == "" {
+			return nil, "", errors.New("llm mode \"real\" requires OCAGENT_API_KEY and OCAGENT_BASE_URL; refusing to silently fall back to mock")
+		}
 		llm = NewRealLLM(cfg)
 		llmMode = "real(" + cfg.Model + ")"
-	} else {
-		llm = NewMockLLM()
+	case "auto":
+		cfg := loadLLMConfig()
+		if cfg.APIKey != "" && cfg.BaseURL != "" {
+			llm = NewRealLLM(cfg)
+			llmMode = "real(" + cfg.Model + ")"
+		} else {
+			llm = NewMockLLM()
+			llmMode = "mock"
+		}
+	default:
+		return nil, "", fmt.Errorf("unknown llm mode %q (mock|real|auto)", llmMode)
 	}
 
 	var ex Executor

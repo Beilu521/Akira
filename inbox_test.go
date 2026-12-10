@@ -17,7 +17,7 @@ func newTestTrayState(t *testing.T) *trayState {
 		os.Unsetenv(k)
 		t.Cleanup(func() { os.Setenv(k, old) })
 	}
-	eng, _, err := buildEngine("alpine:3.20", "examples/evidence", "mock", 0.2, 8)
+	eng, _, err := buildEngine("alpine:3.20", "examples/evidence", "mock", "mock", 0.2, 8)
 	if err != nil {
 		t.Fatalf("buildEngine: %v", err)
 	}
