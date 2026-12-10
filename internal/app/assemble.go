@@ -1,0 +1,113 @@
+// Package app 是诊断引擎的依赖装配层:LLM 三模式(mock/real/auto)、执行器、
+// 沙箱工具与检索器在此组装。本包不解析 flags、不调用 os.Exit;
+// 环境变量由 cmd 层显式读出后作为参数传入,库内部不读隐式环境。
+package app
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"akira-reference/internal/diagnosis"
+	"akira-reference/internal/executor"
+	"akira-reference/internal/llm"
+	"akira-reference/internal/runbook"
+)
+
+const (
+	defaultLLMModel   = "gpt-4o-mini"
+	defaultImage      = "alpine:3.20"
+	defaultMaxSteps   = 8
+	defaultMatchScore = 0.2
+)
+
+// AssembleOptions 是装配诊断引擎的全部输入;凭据只从显式字段来。
+type AssembleOptions struct {
+	LLMMode     string // mock | real | auto(mock 硬离线;real 缺凭据直接报错,不静默降级)
+	LLMBaseURL  string
+	LLMAPIKey   string
+	LLMModel    string
+	ExecMode    string // docker | mock
+	Image       string
+	EvidenceDir string
+	MatchScore  float64
+	MaxSteps    int
+}
+
+// Assemble 显式装配全部依赖并返回引擎与实际生效的 LLM 模式描述。
+// 三模式通过注入依赖运行:mock 零外呼(凭据被忽略),real 需要凭据,
+// auto 按凭据是否存在选择 —— 不存在从环境变量隐式切换的路径。
+func Assemble(o AssembleOptions) (*diagnosis.Engine, string, error) {
+	model := o.LLMModel
+	if model == "" {
+		model = defaultLLMModel
+	}
+
+	var client diagnosis.LLM
+	mode := o.LLMMode
+	switch mode {
+	case "mock":
+		client = llm.NewDiagnosisMock() // 显式 mock:凭据被忽略,零外呼
+	case "real":
+		if o.LLMAPIKey == "" || o.LLMBaseURL == "" {
+			return nil, "", errors.New(`llm mode "real" requires LLMBaseURL and LLMAPIKey; refusing to silently fall back to mock`)
+		}
+		client = llm.NewDiagnosisClient(llm.DiagnosisConfig{BaseURL: o.LLMBaseURL, APIKey: o.LLMAPIKey, Model: model})
+		mode = "real(" + model + ")"
+	case "auto":
+		if o.LLMAPIKey != "" && o.LLMBaseURL != "" {
+			client = llm.NewDiagnosisClient(llm.DiagnosisConfig{BaseURL: o.LLMBaseURL, APIKey: o.LLMAPIKey, Model: model})
+			mode = "real(" + model + ")"
+		} else {
+			client = llm.NewDiagnosisMock()
+			mode = "mock"
+		}
+	default:
+		return nil, "", fmt.Errorf("unknown llm mode %q (mock|real|auto)", o.LLMMode)
+	}
+
+	var ex executor.Executor
+	switch o.ExecMode {
+	case "mock":
+		ex = &executor.MockExecutor{}
+	case "docker":
+		ex = executor.DockerExecutor{}
+	default:
+		return nil, "", fmt.Errorf("unknown executor %q (docker|mock)", o.ExecMode)
+	}
+
+	image := o.Image
+	if image == "" {
+		image = defaultImage
+	}
+
+	absEvidence, err := filepath.Abs(o.EvidenceDir)
+	if err != nil {
+		return nil, "", fmt.Errorf("resolve evidence dir: %w", err)
+	}
+	if fi, err := os.Stat(absEvidence); err != nil || !fi.IsDir() {
+		return nil, "", fmt.Errorf("evidence dir unavailable: %s", o.EvidenceDir)
+	}
+
+	maxSteps := o.MaxSteps
+	if maxSteps <= 0 {
+		maxSteps = defaultMaxSteps
+	}
+	matchScore := o.MatchScore
+	if matchScore <= 0 {
+		matchScore = defaultMatchScore
+	}
+
+	tb := diagnosis.NewToolbox()
+	tb.Register(executor.NewSandboxExecTool(ex, image, absEvidence))
+	rbs := runbook.Defaults()
+
+	return &diagnosis.Engine{
+		LLM:        client,
+		Toolbox:    tb,
+		Retriever:  runbook.NewInProcessRetriever(rbs),
+		MaxSteps:   maxSteps,
+		MatchScore: matchScore,
+	}, mode, nil
+}
