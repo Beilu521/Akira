@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -43,6 +44,8 @@ type Scheduler struct {
 	wake  chan struct{}
 	wg    sync.WaitGroup
 	logf  func(format string, args ...any)
+	// validateReport 可选的报告校验器(手册 §8.5):返回非空问题列表 → needs_review
+	validateReport func(diagnosis.Report) []string
 }
 
 // NewScheduler 构造调度器;owner 标识本实例(租约与取消都按 owner 隔离)。
@@ -83,6 +86,9 @@ func NewScheduler(store *storage.SQLiteStore, eng *diagnosis.Engine, cfg Schedul
 
 // SetLogf 注入过程日志;未设置时静默。
 func (s *Scheduler) SetLogf(f func(format string, args ...any)) { s.logf = f }
+
+// SetReportValidator 注入报告校验器;校验失败 → needs_review(带受限副本),不阻断主链路。
+func (s *Scheduler) SetReportValidator(f func(diagnosis.Report) []string) { s.validateReport = f }
 
 func (s *Scheduler) log(format string, args ...any) {
 	if s.logf != nil {
@@ -190,6 +196,17 @@ func (s *Scheduler) execute(ctx context.Context, job *model.Job) {
 		return
 	}
 	payload, _ := json.Marshal(res.Report)
+	// 报告校验:伪造/异常证据引用 → needs_review,保留受限副本,不伪装成功
+	if s.validateReport != nil {
+		if issues := s.validateReport(res.Report); len(issues) > 0 {
+			if nerr := s.store.NeedsReviewJob(job.ID, s.owner, job.Attempt, string(payload), strings.Join(issues, "; ")); nerr != nil {
+				s.log("[scheduler] job %s needs_review 写回被拒: %v", job.ID, nerr)
+				return
+			}
+			s.log("[scheduler] job %s needs_review: %s", job.ID, strings.Join(issues, "; "))
+			return
+		}
+	}
 	if cerr := s.store.CompleteJob(job.ID, s.owner, job.Attempt, int64(model.IncidentSchemaVersion), string(payload)); cerr != nil {
 		s.log("[scheduler] job %s 完成写回被拒(迟到结果): %v", job.ID, cerr)
 		return

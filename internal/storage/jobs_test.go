@@ -328,3 +328,33 @@ func TestCancelOwnerJobs(t *testing.T) {
 		t.Fatalf("incident status = %q", inc.Status)
 	}
 }
+
+// TestNeedsReviewJob 伪造证据路径:受限副本 + validation 标记,任务与事件 needs_review。
+func TestNeedsReviewJob(t *testing.T) {
+	s := newJobStore(t)
+	now := time.Now()
+	_, _ = s.SubmitIncident(testIncident("inc-1", "disk full"), "job-1", 0, now)
+	if _, err := s.ClaimJob("owner-1", now, 30*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	payload := `{"summary":"磁盘写满","evidence":["ev-forged"]}`
+	if err := s.NeedsReviewJob("job-1", "owner-1", 1, payload, "evidence[0] 引用未知证据"); err != nil {
+		t.Fatal(err)
+	}
+	job, _ := s.GetJob("job-1")
+	if job.State != model.JobNeedsReview || job.LastErrorCode != "report_validation_failed" {
+		t.Fatalf("job = %+v", job)
+	}
+	inc, _ := s.GetIncident("inc-1")
+	if inc.Status != model.IncidentNeedsReview {
+		t.Fatalf("incident status = %q", inc.Status)
+	}
+	got, err := s.LatestReportByIncident("inc-1")
+	if err != nil || got != payload {
+		t.Fatalf("restricted copy = %q err=%v", got, err)
+	}
+	// 迟到提交仍被拒绝
+	if err := s.NeedsReviewJob("job-1", "owner-1", 1, payload, "x"); !errors.Is(err, ErrStaleResult) {
+		t.Fatalf("duplicate needs_review err = %v", err)
+	}
+}

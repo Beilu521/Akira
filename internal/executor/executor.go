@@ -1,5 +1,11 @@
 package executor
 
+// 受限执行层公共部分:执行器抽象、Mock、错误语义与流式输出上限。
+// 安全模型:Agent 层永不接触宿主机 shell;三道闸门:
+//  1. 动作白名单/黑名单前置校验 —— 危险输入在容器外即被拒绝
+//  2. 一次性隔离容器 —— 无网络 / 只读根 / 丢 capabilities / 资源限额(见 docker.go)
+//  3. 输出截断 —— 结果回传 LLM 前限长,防止上下文膨胀
+
 import (
 	"bytes"
 	"context"
@@ -12,15 +18,9 @@ import (
 // ---------- 执行器抽象 ----------
 
 // Executor 封装容器命令行的实际调用。抽接口使测试与冒烟可注入 Mock,
-// 未来替换 podman / k8s Job 执行器时闸门逻辑不变。
+// 替换 podman / k8s Job 执行器时闸门逻辑不变。
 type Executor interface {
 	Run(ctx context.Context, argv []string) (string, error)
-}
-
-// DockerExecutor 通过 docker run 一次性容器执行取证命令;MaxOut 为每路输出硬上限。
-// 逐元素传参给 exec,不经 shell 拼接,注入面收敛于 sh -c 字符串。
-type DockerExecutor struct {
-	MaxOut int64
 }
 
 // DefaultOutputLimit 是每路输出( stdout/stderr 各自计)的流式硬上限。
@@ -51,6 +51,7 @@ type limitWriter struct {
 	buf    bytes.Buffer
 	cmd    *exec.Cmd
 	killed bool
+	onKill func() // 触发终止时的回调(容器清理钩子,可空)
 }
 
 func (w *limitWriter) Write(p []byte) (int, error) {
@@ -75,48 +76,23 @@ func (w *limitWriter) terminate() {
 	if !w.killed && w.cmd.Process != nil {
 		w.killed = true
 		_ = w.cmd.Process.Kill()
+		if w.onKill != nil {
+			w.onKill()
+		}
 	}
 }
 
-func combineOut(wOut, wErr *limitWriter) string {
-	out := wOut.buf.String()
-	if wErr.buf.Len() > 0 {
-		out += "\n[stderr] " + wErr.buf.String()
+func combineParts(stdout, stderr string) string {
+	out := stdout
+	if stderr != "" {
+		out += "\n[stderr] " + stderr
 	}
 	return out
 }
 
-func (d DockerExecutor) Run(ctx context.Context, argv []string) (string, error) {
-	limit := d.MaxOut
-	if limit <= 0 {
-		limit = DefaultOutputLimit
-	}
-	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
-	wOut := &limitWriter{max: limit, cmd: cmd}
-	wErr := &limitWriter{max: limit, cmd: cmd}
-	cmd.Stdout, cmd.Stderr = wOut, wErr
-	if err := cmd.Run(); err != nil {
-		if wOut.killed || wErr.killed {
-			return combineOut(wOut, wErr), fmt.Errorf("%w (limit %d bytes/stream)", ErrOutputFlood, limit)
-		}
-		if ctx.Err() != nil {
-			return combineOut(wOut, wErr), fmt.Errorf("forensic command killed by timeout: %w", ctx.Err())
-		}
-		var ee *exec.ExitError
-		if errors.As(err, &ee) {
-			code := ee.ExitCode()
-			if isRunnerFailure(code) {
-				return combineOut(wOut, wErr), &RunnerFailureError{Code: code}
-			}
-			// 容器内命令的正常非零退出:不是失败,但退出码是证据的一部分,显式标注。
-			return combineOut(wOut, wErr) + fmt.Sprintf("\n[command exit code: %d]", code), nil
-		}
-		return combineOut(wOut, wErr), err
-	}
-	return combineOut(wOut, wErr), nil
-}
+// ---------- Mock 执行器 ----------
 
-// MockExecutor 记录每次 argv 供测试断言闸门 2 参数,返回剧本化输出。
+// MockExecutor 记录每次 argv 供测试断言闸门参数,返回剧本化输出。
 type MockExecutor struct {
 	Calls [][]string
 }

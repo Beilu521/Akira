@@ -96,42 +96,45 @@ func (s *SQLiteStore) SubmitIncident(inc *model.Incident, jobID string, window t
 }
 
 // ClaimJob 条件领取一个到期任务:候选 SELECT 定位 + 条件 UPDATE(带 state 守卫)+
-// 受影响行数判断,无到期任务返回 ErrNoJob。
+// 受影响行数判断;竞态丢失时短暂重试,无到期任务返回 ErrNoJob。
 func (s *SQLiteStore) ClaimJob(owner string, now time.Time, lease time.Duration) (*model.Job, error) {
 	nowMS := model.UnixMS(now)
-	var jobID string
-	err := s.db.QueryRow(`SELECT id FROM diagnosis_jobs
-		WHERE state IN (?, ?) AND next_run_at_ms <= ?
-		ORDER BY next_run_at_ms, id LIMIT 1`,
-		model.JobQueued, model.JobRetryWait, nowMS).Scan(&jobID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrNoJob
+	for attempt := 0; attempt < 3; attempt++ {
+		var jobID string
+		err := s.db.QueryRow(`SELECT id FROM diagnosis_jobs
+			WHERE state IN (?, ?) AND next_run_at_ms <= ?
+			ORDER BY next_run_at_ms, id LIMIT 1`,
+			model.JobQueued, model.JobRetryWait, nowMS).Scan(&jobID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrNoJob
+		}
+		if err != nil {
+			return nil, fmt.Errorf("查询待领任务失败: %w", err)
+		}
+		res, err := s.db.Exec(`UPDATE diagnosis_jobs
+			SET state = ?, owner = ?, lease_until_ms = ?, attempt = attempt + 1, version = version + 1,
+			    updated_ms = ?
+			WHERE id = ? AND state IN (?, ?)`,
+			model.JobRunning, owner, nowMS+lease.Milliseconds(), nowMS, jobID,
+			model.JobQueued, model.JobRetryWait)
+		if err != nil {
+			return nil, fmt.Errorf("领取任务失败: %w", err)
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			continue // 候选已被并发领取,重试取下一个
+		}
+		job, err := s.getJob(jobID)
+		if err != nil {
+			return nil, err
+		}
+		// 事件状态与任务同步进入 running(排队中/重试等待的事件仍在 queued/running)
+		if _, err := s.db.Exec(`UPDATE incidents SET status = ?, version = version + 1
+			WHERE id = ? AND status = ?`, model.IncidentRunning, job.IncidentID, model.IncidentQueued); err != nil {
+			return nil, fmt.Errorf("更新事件状态失败: %w", err)
+		}
+		return job, nil
 	}
-	if err != nil {
-		return nil, fmt.Errorf("查询待领任务失败: %w", err)
-	}
-	res, err := s.db.Exec(`UPDATE diagnosis_jobs
-		SET state = ?, owner = ?, lease_until_ms = ?, attempt = attempt + 1, version = version + 1,
-		    updated_ms = ?
-		WHERE id = ? AND state IN (?, ?)`,
-		model.JobRunning, owner, nowMS+lease.Milliseconds(), nowMS, jobID,
-		model.JobQueued, model.JobRetryWait)
-	if err != nil {
-		return nil, fmt.Errorf("领取任务失败: %w", err)
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return nil, ErrNoJob // 候选已被并发领取,本轮没有可执行任务
-	}
-	job, err := s.getJob(jobID)
-	if err != nil {
-		return nil, err
-	}
-	// 事件状态与任务同步进入 running(排队中/重试等待的事件仍在 queued/running)
-	if _, err := s.db.Exec(`UPDATE incidents SET status = ?, version = version + 1
-		WHERE id = ? AND status = ?`, model.IncidentRunning, job.IncidentID, model.IncidentQueued); err != nil {
-		return nil, fmt.Errorf("更新事件状态失败: %w", err)
-	}
-	return job, nil
+	return nil, ErrNoJob
 }
 
 // getJob 读取任务行。
@@ -329,6 +332,52 @@ func (s *SQLiteStore) FailJob(jobID, owner string, attempt int64, errCode string
 			model.IncidentFailed, incidentID); err != nil {
 			return fmt.Errorf("更新事件状态失败: %w", err)
 		}
+	}
+	return tx.Commit()
+}
+
+// NeedsReviewJob 伪造/校验失败路径:报告保留受限副本 + validation 标记,
+// 任务与事件进入 needs_review 终态,等待人工复核(手册 §8.5)。
+func (s *SQLiteStore) NeedsReviewJob(jobID, owner string, attempt int64, payload, validation string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return fmt.Errorf("needs_review 开事务失败: %w", err)
+	}
+	defer tx.Rollback()
+
+	var incidentID, state, jobOwner string
+	var jobAttempt int64
+	err = tx.QueryRow(`SELECT incident_id, state, owner, attempt FROM diagnosis_jobs WHERE id = ?`, jobID).
+		Scan(&incidentID, &state, &jobOwner, &jobAttempt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("%w: job %s not found", ErrStaleResult, jobID)
+	}
+	if err != nil {
+		return fmt.Errorf("读取任务失败: %w", err)
+	}
+	if state != model.JobRunning || jobOwner != owner || jobAttempt != attempt {
+		return fmt.Errorf("%w: job %s state=%s owner=%s attempt=%d (提交者 owner=%s attempt=%d)",
+			ErrStaleResult, jobID, state, jobOwner, jobAttempt, owner, attempt)
+	}
+
+	nowMS := model.UnixMS(time.Now())
+	if _, err := tx.Exec(`UPDATE diagnosis_jobs
+		SET state = ?, lease_until_ms = 0, last_error_code = 'report_validation_failed',
+		    version = version + 1, updated_ms = ?
+		WHERE id = ?`, model.JobNeedsReview, nowMS, jobID); err != nil {
+		return fmt.Errorf("更新任务状态失败: %w", err)
+	}
+	if _, err := tx.Exec(`INSERT INTO diagnosis_attempts (job_id, attempt_no, error_code, created_ms)
+		VALUES (?,?,?,?)`, jobID, attempt, "report_validation_failed", nowMS); err != nil {
+		return fmt.Errorf("写入尝试记录失败: %w", err)
+	}
+	if _, err := tx.Exec(`INSERT INTO reports (job_id, attempt_no, schema_version, payload, validation, created_ms)
+		VALUES (?,?,?,?,?,?)`, jobID, attempt, 1, payload, validation, nowMS); err != nil {
+		return fmt.Errorf("写入受限报告副本失败: %w", err)
+	}
+	if _, err := tx.Exec(`UPDATE incidents SET status = ?, version = version + 1 WHERE id = ?`,
+		model.IncidentNeedsReview, incidentID); err != nil {
+		return fmt.Errorf("更新事件状态失败: %w", err)
 	}
 	return tx.Commit()
 }
