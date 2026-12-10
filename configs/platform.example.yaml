@@ -1,0 +1,35 @@
+# Akira 平台示例配置(Lite 模式:零网络、无 Docker、离线可跑)
+# 路径相对本文件所在目录解析;凭据不写入配置,运行时从环境变量读取(仅 full+real 需要)。
+
+mode: lite
+
+storage:
+  path: data/akira.db
+
+watch:
+  paths: [../examples/platform/app.log]
+  poll_interval_ms: 500
+  max_line_bytes: 65536
+  from_start: true          # 演示:启动即处理示例日志;生产 tail 新增行时设为 false
+
+incident:
+  aggregate_window_seconds: 2
+
+diagnosis:
+  mode: workflow            # react | workflow | plan
+  workers: 1
+  queue_capacity: 64
+  timeout_seconds: 120
+  max_attempts: 3
+
+llm:
+  provider: mock            # lite 硬策略强制 mock;full 可用 real(凭据从环境读取)
+
+executor:
+  type: mock                # lite 硬策略强制 mock;full 可用 docker(按需创建一次性容器)
+  output_limit_bytes: 65536
+  command_timeout_seconds: 15
+
+server:
+  enabled: false
+  # addr: 127.0.0.1:8090

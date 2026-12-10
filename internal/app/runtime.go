@@ -1,0 +1,303 @@
+package app
+
+// Runtime:一键 Lite 闭环的启动与关停(手册 §6.2)。
+// 启动:配置验证→实例锁→目录→数据库迁移→规则/Runbook 校验→证据目录→任务恢复→workers→watcher。
+// 关停:停采集→等待采集退出→停领取并取消在途→等待 workers→关闭 DB→释放锁。
+// Lite 硬策略:零网络、无 Docker、有凭据也不外呼。
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"akira-reference/internal/detector"
+	"akira-reference/internal/diagnosis"
+	"akira-reference/internal/model"
+	"akira-reference/internal/storage"
+	"akira-reference/internal/watcher"
+)
+
+// Runtime 是一个运行中的平台实例。
+type Runtime struct {
+	cfg      *Config
+	creds    Credentials
+	lock     *InstanceInfo
+	release  func() error
+	store    *storage.SQLiteStore
+	eng      *diagnosis.Engine
+	llmMode  string
+	sched    *Scheduler
+	detector *detector.HotEngine
+	logf     func(format string, args ...any)
+}
+
+// SetLogf 注入过程日志;未设置时静默。
+func (r *Runtime) SetLogf(f func(format string, args ...any)) {
+	r.logf = f
+	r.sched.SetLogf(f)
+}
+
+func (r *Runtime) log(format string, args ...any) {
+	if r.logf != nil {
+		r.logf(format, args...)
+	}
+}
+
+// LLMMode 返回实际生效的 LLM 模式描述(验收:Lite 有凭据仍为 mock)。
+func (r *Runtime) LLMMode() string { return r.llmMode }
+
+// StartRuntime 按 §6.2 启动序列装配运行时;任一必需组件失败按逆序释放并返回错误。
+func StartRuntime(cfg *Config, creds Credentials) (*Runtime, error) {
+	// 配置验证(Lite 硬策略兜底:LoadConfig/EnforceLite 之外再压一遍)
+	if cfg.Mode == "lite" {
+		cfg.LLM.Provider = "mock"
+		cfg.Executor.Type = "mock"
+		cfg.Server.Enabled = false
+	}
+
+	dataDir := cfg.DataDir()
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		return nil, fmt.Errorf("创建数据目录失败: %w", err)
+	}
+	evidenceDir := filepath.Join(dataDir, "evidence")
+	if err := os.MkdirAll(evidenceDir, 0o755); err != nil {
+		return nil, fmt.Errorf("创建证据目录失败: %w", err)
+	}
+	// watcher 启动前就绪校验:日志文件必须存在(§6.2 全部必需组件就绪才 ready)
+	for _, p := range cfg.WatchAbsPaths() {
+		if fi, err := os.Stat(p); err != nil || fi.IsDir() {
+			return nil, fmt.Errorf("watch 日志文件不可用: %s", p)
+		}
+	}
+
+	lock, release, err := AcquireInstanceLock(dataDir, cfg.StoragePath(), cfg.Mode == "lite")
+	if err != nil {
+		return nil, err
+	}
+
+	rt := &Runtime{cfg: cfg, creds: creds, lock: lock, release: release}
+
+	dbPath := cfg.StoragePath()
+	store, err := storage.OpenPlatform(dbPath)
+	if err != nil {
+		_ = release()
+		return nil, fmt.Errorf("打开平台库失败: %w", err)
+	}
+	rt.store = store
+
+	// 规则校验:自定义规则为空时使用内置 Lite 规则集
+	rules := cfg.Rules
+	if len(rules) == 0 {
+		rules = defaultLiteRules()
+	}
+	eng, err := detector.NewHotEngine(rules)
+	if err != nil {
+		_ = store.Close()
+		_ = release()
+		return nil, fmt.Errorf("规则编译失败: %w", err)
+	}
+	rt.detector = eng
+
+	// 诊断引擎装配:full+real 缺凭据会直接报错,不静默降级为 mock
+	llmMode := "mock"
+	if cfg.Mode == "full" && cfg.LLM.Provider == "real" {
+		llmMode = "real"
+	}
+	diagEng, actualMode, err := Assemble(AssembleOptions{
+		LLMMode:     llmMode,
+		LLMBaseURL:  creds.BaseURL,
+		LLMAPIKey:   creds.APIKey,
+		LLMModel:    creds.Model,
+		ExecMode:    cfg.Executor.Type,
+		Image:       cfg.Executor.Image,
+		EvidenceDir: evidenceDir,
+		MatchScore:  0.2,
+		MaxSteps:    8,
+	})
+	if err != nil {
+		_ = store.Close()
+		_ = release()
+		return nil, fmt.Errorf("装配诊断引擎失败: %w", err)
+	}
+	rt.eng = diagEng
+	rt.llmMode = actualMode
+
+	// 任务恢复:回收过期租约,崩溃 worker 的任务回到队列
+	if n, err := store.RecoverExpiredLeases(time.Now()); err != nil {
+		_ = store.Close()
+		_ = release()
+		return nil, fmt.Errorf("任务恢复失败: %w", err)
+	} else if n > 0 {
+		rt.log("[runtime] 已回收 %d 个过期租约任务", n)
+	}
+
+	lease := time.Duration(cfg.DiagTimeoutSeconds())*time.Second + 30*time.Second
+	rt.sched = NewScheduler(store, diagEng, SchedulerConfig{
+		Mode:            cfg.Diagnosis.Mode,
+		Workers:         cfg.DiagWorkers(),
+		QueueCapacity:   cfg.DiagQueueCapacity(),
+		Timeout:         time.Duration(cfg.DiagTimeoutSeconds()) * time.Second,
+		MaxAttempts:     int64(cfg.DiagMaxAttempts()),
+		Lease:           lease,
+		Backoff:         5 * time.Second,
+		AggregateWindow: time.Duration(cfg.Incident.AggregateWindowSeconds) * time.Second,
+		SweepInterval:   time.Second,
+	})
+
+	lock.DbPath = dbPath
+	rt.log("[runtime] ready mode=%s llm=%s executor=%s data=%s rules=%d watch=%d",
+		cfg.Mode, actualMode, cfg.Executor.Type, dbPath, len(rules), len(cfg.Watch.Paths))
+	return rt, nil
+}
+
+// Run 阻塞运行:采集 → 检测 → 事件提交 → 调度诊断;
+// ctx 取消或收到合法停止请求后按 §6.2 顺序优雅关停,返回 nil。
+func (r *Runtime) Run(ctx context.Context) error {
+	sctx, scancel := context.WithCancel(context.Background())
+	defer scancel()
+	wctx, wcancel := context.WithCancel(context.Background())
+	defer wcancel()
+
+	schedDone := make(chan error, 1)
+	go func() { schedDone <- r.sched.Run(sctx) }()
+
+	// 采集:多文件行流合流(生产者关闭 channel,等待全部源退出的协调者关闭)
+	type taggedLine struct{ path, line string }
+	merged := make(chan taggedLine, 256)
+	var tailers sync.WaitGroup
+	tailErr := make(chan error, 1)
+	for _, p := range r.cfg.WatchAbsPaths() {
+		path := p
+		tailers.Add(1)
+		go func() {
+			defer tailers.Done()
+			w := watcher.New(path, time.Duration(r.cfg.Watch.PollIntervalMS)*time.Millisecond)
+			ch, err := w.Tail(wctx, r.cfg.Watch.FromStart)
+			if err != nil {
+				select {
+				case tailErr <- err:
+				default:
+				}
+				return
+			}
+			for line := range ch {
+				select {
+				case merged <- taggedLine{path: path, line: line}:
+				case <-wctx.Done():
+					return
+				}
+			}
+		}()
+	}
+	go func() {
+		tailers.Wait()
+		close(merged)
+	}()
+	consumerDone := make(chan struct{})
+	go func() {
+		defer close(consumerDone)
+		for tl := range merged {
+			r.submitLine(tl.path, tl.line)
+		}
+	}()
+
+	// 停止控制:轮询数据目录的停止请求(token 匹配才生效)
+	stopCh := make(chan struct{})
+	poll := time.NewTicker(200 * time.Millisecond)
+	defer poll.Stop()
+	pollDone := make(chan struct{})
+	go func() {
+		defer close(pollDone)
+		for {
+			select {
+			case <-wctx.Done():
+				return
+			case <-poll.C:
+				match, err := readStopRequest(r.cfg.DataDir(), r.lock)
+				if err != nil {
+					r.log("[runtime] 读取停止请求失败: %v", err)
+					continue
+				}
+				if match {
+					close(stopCh)
+					return
+				}
+			}
+		}
+	}()
+
+	select {
+	case <-ctx.Done():
+	case <-stopCh:
+	case err := <-tailErr:
+		// 采集启动失败:按逆序释放并返回错误
+		wcancel()
+		<-consumerDone
+		scancel()
+		<-schedDone
+		_ = r.store.Close()
+		_ = r.release()
+		return fmt.Errorf("watch 启动失败: %v", err)
+	}
+
+	r.log("[runtime] 关停开始:停采集 → 等待在途任务 → 关闭存储 → 释放锁")
+	// 1. 停采集,等待采集与消费退出
+	wcancel()
+	select {
+	case <-consumerDone:
+	case <-time.After(10 * time.Second):
+		r.log("[runtime] 采集退出超时,强制继续")
+	}
+	// 2. 停领取:调度器取消本实例在途任务并等待 workers 全部退出
+	scancel()
+	<-schedDone
+	// 3. 关闭 DB → 释放锁 → 清理停止请求
+	if err := r.store.Close(); err != nil {
+		r.log("[runtime] 关闭存储失败: %v", err)
+	}
+	_ = r.release()
+	clearStopRequest(r.cfg.DataDir())
+	r.log("[runtime] 已停止")
+	return nil
+}
+
+// submitLine 单行 → 规则检测 → 事件提交;数据库不可写时记录可观测状态(不静默)。
+func (r *Runtime) submitLine(path, line string) {
+	matches := r.detector.Match(line)
+	if len(matches) == 0 {
+		return
+	}
+	for _, m := range matches {
+		id, merged, err := r.sched.SubmitAlert(model.Alert{
+			Time:      time.Now(),
+			RuleID:    m.Rule.ID,
+			Component: m.Rule.Component,
+			Severity:  m.Rule.Severity,
+			Line:      line,
+			File:      path,
+		})
+		if err != nil {
+			r.log("[runtime] 事件提交失败(采集暂停风险): rule=%s err=%v", m.Rule.ID, err)
+			continue
+		}
+		if merged {
+			r.log("[runtime] 事件归并: incident=%s rule=%s", id, m.Rule.ID)
+		} else {
+			r.log("[runtime] 新事件: incident=%s rule=%s severity=%s", id, m.Rule.ID, m.Rule.Severity)
+		}
+	}
+}
+
+// defaultLiteRules 内置 Lite 规则集:覆盖演示场景的常见运维症状。
+func defaultLiteRules() []model.Rule {
+	return []model.Rule{
+		{ID: "disk_full", Pattern: `(?i)no space left on device|partition /\w+ usage \d{2}%`, Component: "disk", Severity: "critical", Suggestion: "确认增长源,清理过期数据或扩容,补 90% 水位告警"},
+		{ID: "oom", Pattern: `(?i)out of memory|oomi?killed`, Component: "app", Severity: "critical", Suggestion: "区分泄漏与峰值,限制并发或调大限额"},
+		{ID: "cert_expired", Pattern: `(?i)certificate (expired|verify failed)|x509`, Component: "tls", Severity: "critical", Suggestion: "轮换证书并加到期监控"},
+		{ID: "http_5xx", Pattern: `(?i)\b50[0234]\b|upstream timed out`, Component: "gateway", Severity: "warning", Suggestion: "分面排查上游依赖与网关配置"},
+		{ID: "panic", Pattern: `(?i)panic:`, Component: "app", Severity: "critical", Suggestion: "查看堆栈定位最近变更"},
+	}
+}

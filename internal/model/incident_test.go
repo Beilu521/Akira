@@ -33,7 +33,8 @@ func TestIncidentFingerprintStable(t *testing.T) {
 func TestMapSeverity(t *testing.T) {
 	for in, want := range map[string]string{
 		"P0": "P0", "p1": "P1", "P2": "P2", " p3 ": "P3",
-		"critical": "P3", "": "P3", "P9": "P3", "warning": "P3",
+		"critical": "P1", "fatal": "P1", "error": "P1", "warning": "P2", "warn": "P2",
+		"": "P3", "P9": "P3", "unknown": "P3", "info": "P3",
 	} {
 		if got := MapSeverity(in); got != want {
 			t.Errorf("MapSeverity(%q) = %q, want %q", in, got, want)

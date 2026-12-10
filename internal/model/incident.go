@@ -83,17 +83,22 @@ func IncidentFingerprint(sourceID, ruleID, symptom string) string {
 }
 
 // MapSeverity 把旧 Alert 的严重级别映射为 P0-P3;
+// 旧版词面值有明确映射(critical→P1,warning→P2,info→P3);
 // 未知值不无声升级,统一落最低档 P3(调用方可据此记录)。
 func MapSeverity(s string) string {
-	switch strings.ToUpper(strings.TrimSpace(s)) {
-	case "P0":
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "p0":
 		return "P0"
-	case "P1":
+	case "p1":
 		return "P1"
-	case "P2":
+	case "p2":
 		return "P2"
-	case "P3":
+	case "p3":
 		return "P3"
+	case "critical", "fatal", "error":
+		return "P1"
+	case "warning", "warn":
+		return "P2"
 	default:
 		return "P3"
 	}

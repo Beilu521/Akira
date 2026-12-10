@@ -56,6 +56,9 @@ func main() {
   eval     规则评测:精确率/召回率/F1(改规则前先跑一遍防回归)
   eval-loghub  真实数据集评测(LogHub,按模板标注)
   diagnose 新版诊断引擎:单条告警 → 沙箱取证 → 结构化 JSON 报告
+  start    启动平台实例:采集 → 检测 → 事件 → 诊断 → 报告(前台阻塞,--lite 硬离线)
+  stop     请求停止目标数据目录中的实例(token 校验,优雅关停)
+  status   查看实例运行状态与事件历史
   serve    HTTP 服务模式:REST API + Prometheus 指标端点
   init     交互式初始化:引导填 API 配置 + 连通性测试
   mcp      MCP 服务器:把工具暴露给任意 MCP 客户端(Claude Desktop 等)
@@ -70,7 +73,7 @@ func main() {
 	root.PersistentPreRun = func(cmd *cobra.Command, args []string) {
 		setupLogger()
 	}
-	root.AddCommand(demoCmd(), watchCmd(), analyzeCmd(), historyCmd(), costCmd(), evalCmd(), evalLoghubCmd(), evalRetrievalCmd(), diagnoseCmd(), serveCmd(), mcpCmd(), initCmd(), versionCmd())
+	root.AddCommand(demoCmd(), watchCmd(), analyzeCmd(), historyCmd(), costCmd(), evalCmd(), evalLoghubCmd(), evalRetrievalCmd(), diagnoseCmd(), startCmd(), stopCmd(), statusCmd(), serveCmd(), mcpCmd(), initCmd(), versionCmd())
 	if err := root.Execute(); err != nil {
 		os.Exit(1)
 	}

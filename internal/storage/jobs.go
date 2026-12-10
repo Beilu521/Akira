@@ -186,7 +186,28 @@ func (s *SQLiteStore) CountIncidentsByStatus() (map[string]int64, error) {
 	return out, rows.Err()
 }
 
-// LatestReportPayload 返回事件的最新报告载荷(重启后查询历史)。
+// RecentIncidents 最近 limit 条事件(按 last_seen 倒序,status/重启后查历史用)。
+func (s *SQLiteStore) RecentIncidents(limit int) ([]*model.Incident, error) {
+	rows, err := s.db.Query(`SELECT id, schema_version, source_id, rule_id, fingerprint,
+		severity, title, first_seen_ms, last_seen_ms, count, status, version
+		FROM incidents ORDER BY last_seen_ms DESC, id DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("查询最近事件失败: %w", err)
+	}
+	defer rows.Close()
+	var out []*model.Incident
+	for rows.Next() {
+		i := &model.Incident{}
+		if err := rows.Scan(&i.ID, &i.SchemaVersion, &i.SourceID, &i.RuleID, &i.Fingerprint,
+			&i.Severity, &i.Title, &i.FirstSeenMS, &i.LastSeenMS, &i.Count, &i.Status, &i.Version); err != nil {
+			return nil, fmt.Errorf("读取事件行失败: %w", err)
+		}
+		out = append(out, i)
+	}
+	return out, rows.Err()
+}
+
+// LatestReportPayload 返回任务的最新报告载荷。
 func (s *SQLiteStore) LatestReportPayload(jobID string) (string, error) {
 	var payload string
 	err := s.db.QueryRow(`SELECT payload FROM reports
@@ -196,6 +217,22 @@ func (s *SQLiteStore) LatestReportPayload(jobID string) (string, error) {
 	}
 	if err != nil {
 		return "", fmt.Errorf("读取报告失败: %w", err)
+	}
+	return payload, nil
+}
+
+// LatestReportByIncident 返回事件最后一个任务的最新报告载荷(status/查历史用)。
+func (s *SQLiteStore) LatestReportByIncident(incidentID string) (string, error) {
+	var payload string
+	err := s.db.QueryRow(`SELECT r.payload FROM reports r
+		JOIN diagnosis_jobs j ON j.id = r.job_id
+		WHERE j.incident_id = ?
+		ORDER BY r.created_ms DESC, r.attempt_no DESC LIMIT 1`, incidentID).Scan(&payload)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("读取事件报告失败: %w", err)
 	}
 	return payload, nil
 }
