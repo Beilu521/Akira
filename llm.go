@@ -15,9 +15,11 @@ import (
 
 // LLMReply 是一轮对话的产出:要么给最终答案,要么请求一次工具调用。
 type LLMReply struct {
-	Content  string
-	ToolName string
-	ToolArgs string // JSON 字符串:OpenAI 协议中 arguments 是字符串而非对象
+	Content    string
+	ToolName   string
+	ToolArgs   string     // JSON 字符串:OpenAI 协议中 arguments 是字符串而非对象
+	ToolCallID string     // 服务端返回的调用 ID;回填对话时用
+	ToolCalls  []ToolCall // 完整调用列表,assistant 消息原样回显
 }
 
 // LLM 抽象真实客户端与 mock 客户端,Engine 不感知底层实现。
@@ -28,11 +30,27 @@ type LLM interface {
 var _ LLM = (*RealLLM)(nil)
 var _ LLM = (*MockLLM)(nil)
 
+// FuncCall 是工具调用的函数体:名称与 JSON 字符串参数。
+type FuncCall struct {
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
+}
+
+// ToolCall 是 assistant 消息里的完整工具调用;严格服务端按 ID 关联后续 tool 消息。
+type ToolCall struct {
+	ID       string   `json:"id"`
+	Type     string   `json:"type"`
+	Function FuncCall `json:"function"`
+}
+
 // Msg 对应 OpenAI messages 数组的一条消息。
-// 注:真实协议中 role=tool 的消息必须携带 tool_call_id,本实现为简化省略。
+// assistant 回显工具决策时必须带 ToolCalls;role=tool 必须带 ToolCallID,
+// 否则严格服务端在第二轮直接拒绝请求。
 type Msg struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role       string     `json:"role"`
+	Content    string     `json:"content"`
+	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
+	ToolCallID string     `json:"tool_call_id,omitempty"`
 }
 
 // ToolDef 是发给模型的工具描述。
@@ -99,13 +117,8 @@ func (r *RealLLM) Chat(ctx context.Context, msgs []Msg, tools []ToolDef) (LLMRep
 type chatResp struct {
 	Choices []struct {
 		Message struct {
-			Content   string `json:"content"`
-			ToolCalls []struct {
-				Function struct {
-					Name      string `json:"name"`
-					Arguments string `json:"arguments"`
-				} `json:"function"`
-			} `json:"tool_calls"`
+			Content   string     `json:"content"`
+			ToolCalls []ToolCall `json:"tool_calls"`
 		} `json:"message"`
 	} `json:"choices"`
 }
@@ -145,9 +158,10 @@ func (r *RealLLM) chatOnce(ctx context.Context, msgs []Msg, tools []ToolDef) (LL
 		return LLMReply{}, errors.New("empty LLM response")
 	}
 	m := out.Choices[0].Message
-	rep := LLMReply{Content: m.Content}
+	rep := LLMReply{Content: m.Content, ToolCalls: m.ToolCalls}
 	if len(m.ToolCalls) > 0 {
 		// 只取第一个工具调用;并行多调用需按 index 分片拼装
+		rep.ToolCallID = m.ToolCalls[0].ID
 		rep.ToolName = m.ToolCalls[0].Function.Name
 		rep.ToolArgs = m.ToolCalls[0].Function.Arguments
 	}

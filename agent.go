@@ -85,9 +85,7 @@ func (e *Engine) runReact(ctx context.Context, alert Alert) (Result, *Metrics, e
 		}
 		t, ok := e.Toolbox.Get(reply.ToolName)
 		if !ok {
-			msgs = append(msgs,
-				Msg{Role: "assistant", Content: "调用工具 " + reply.ToolName},
-				Msg{Role: "tool", Content: "错误:未知工具 " + reply.ToolName})
+			msgs = append(msgs, echoAssistant(reply, step), toolReplyMsg(reply, step, "错误:未知工具 "+reply.ToolName))
 			continue
 		}
 		m.ToolCalls.Add(1)
@@ -96,14 +94,42 @@ func (e *Engine) runReact(ctx context.Context, alert Alert) (Result, *Metrics, e
 			out = "工具出错:" + err.Error() // 错误原文回灌对话,由模型自行纠正
 		}
 		fmt.Printf("  [tool] %s(%s)\n  [out] %s\n", reply.ToolName, oneLine(reply.ToolArgs), oneLine(out))
-		msgs = append(msgs,
-			Msg{Role: "assistant", Content: "调用工具 " + reply.ToolName},
-			Msg{Role: "tool", Content: out})
+		msgs = append(msgs, echoAssistant(reply, step), toolReplyMsg(reply, step, out))
 	}
 	if final == "" {
 		final = fallbackReportJSON
 	}
 	return Result{Mode: "react", Report: parseReport(final)}, m, nil
+}
+
+// toolCallsWithIDs 返回带 ID 的调用列表:服务端没给 ID 时(如 mock 客户端)
+// 按步数合成合法 ID,保证 assistant.tool_calls 与 tool.tool_call_id 可关联。
+func toolCallsWithIDs(reply LLMReply, step int) ([]ToolCall, string) {
+	if len(reply.ToolCalls) > 0 {
+		id := reply.ToolCallID
+		if id == "" {
+			id = reply.ToolCalls[0].ID
+		}
+		return reply.ToolCalls, id
+	}
+	id := fmt.Sprintf("call_step_%d", step)
+	return []ToolCall{{
+		ID:       id,
+		Type:     "function",
+		Function: FuncCall{Name: reply.ToolName, Arguments: reply.ToolArgs},
+	}}, id
+}
+
+// echoAssistant 把模型本轮的工具决策原样回显为 assistant 消息(协议要求)。
+func echoAssistant(reply LLMReply, step int) Msg {
+	calls, _ := toolCallsWithIDs(reply, step)
+	return Msg{Role: "assistant", Content: reply.Content, ToolCalls: calls}
+}
+
+// toolReplyMsg 构造带 tool_call_id 的工具结果消息(协议要求)。
+func toolReplyMsg(reply LLMReply, step int, content string) Msg {
+	_, id := toolCallsWithIDs(reply, step)
+	return Msg{Role: "tool", ToolCallID: id, Content: content}
 }
 
 // execTool 对可重试错误做指数退避;其余错误原样上抛。
