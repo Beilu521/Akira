@@ -245,7 +245,7 @@ async function show(id){
  el.innerHTML='<b>'+id+'</b> ('+d.incident.status+') <span class="small">rule='+
   d.incident.rule_id+' source='+d.incident.source_id+'</span>'+
   '<p>'+ (rep.summary||'暂无报告') +'</p><p class="small">根因: '+(rep.root_cause||'-')+'</p>'+
-  '<p class="small">证据: '+((rep.evidence||[]).join(' | ')||'-')+'</p>'+
+  '<p class="small">证据: '+((rep.evidence||[]).map(x=>typeof x==='string'?x:(x.id+':'+x.start_line+'-'+x.end_line)).join(' | ')||'-')+'</p>'+
   '<ol>'+acts+'</ol>'+
   '<p class="small">审批记录: '+approvals.map(x=>x.approver+'#'+x.action_index).join(', ')||'无'+'</p>'+
   '<p class="small">审批仅记录授权,不自动执行修复动作。</p>';

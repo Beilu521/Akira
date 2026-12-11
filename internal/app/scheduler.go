@@ -267,7 +267,33 @@ func (s *Scheduler) execute(ctx context.Context, job *model.Job) {
 		return
 	}
 	payload, _ := json.Marshal(res.Report)
-	// 报告校验:伪造/异常证据引用 → needs_review,保留受限副本,不伪装成功
+	// 任务5:草稿协议 → 在本任务快照上校验并生成 schema_version=2 报告;
+	// 伪造/越界/空引用 → needs_review(保留有界原文),绝不伪装成功
+	if res.Draft != nil && s.evidence != nil {
+		v2, issues := ValidateReportForSet(*res.Draft, set)
+		if len(issues) > 0 {
+			raw, _ := json.Marshal(map[string]any{"draft": res.Draft, "issues": issues, "raw": res.RawReply})
+			if nerr := s.store.NeedsReviewJob(job.ID, s.owner, job.Attempt, string(raw), strings.Join(issues, "; ")); nerr != nil {
+				s.log("[scheduler] job %s needs_review 写回被拒: %v", job.ID, nerr)
+				return
+			}
+			s.recordMetrics("needs_review", m, dur)
+			s.notifyTerminal(job, "needs_review", string(raw))
+			s.log("[scheduler] job %s needs_review: %s", job.ID, strings.Join(issues, "; "))
+			return
+		}
+		payload2, _ := json.Marshal(v2)
+		if cerr := s.store.CompleteJob(job.ID, s.owner, job.Attempt, 2, string(payload2)); cerr != nil {
+			s.log("[scheduler] job %s 完成写回被拒(迟到结果): %v", job.ID, cerr)
+			return
+		}
+		s.recordMetrics("succeeded", m, dur)
+		s.notifyTerminal(job, "succeeded", string(payload2))
+		s.log("[scheduler] job %s succeeded mode=%s llm=%d tools=%d steps=%d refs=%d 耗时=%s",
+			job.ID, res.Mode, m.LLMCalls.Load(), m.ToolCalls.Load(), m.Steps.Load(), len(v2.Evidence), dur.Round(time.Millisecond))
+		return
+	}
+	// 旧格式路径(无草稿协议):可选 validator 兜底
 	if s.validateReport != nil {
 		if issues := s.validateReport(res.Report); len(issues) > 0 {
 			if nerr := s.store.NeedsReviewJob(job.ID, s.owner, job.Attempt, string(payload), strings.Join(issues, "; ")); nerr != nil {

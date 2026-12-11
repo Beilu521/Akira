@@ -47,11 +47,11 @@ func (e *Engine) runWorkflow(ctx context.Context, alert Alert) (Result, *Metrics
 	if err != nil {
 		return Result{}, m, err
 	}
-	rep, err := e.synthesizeWorkflow(ctx, alert, rb, wr, m)
+	rep, draft, raw, err := e.synthesizeWorkflow(ctx, alert, rb, wr, m)
 	if err != nil {
 		return Result{}, m, err
 	}
-	return Result{Mode: "workflow", RunbookID: rb.ID, Report: rep}, m, nil
+	return Result{Mode: "workflow", RunbookID: rb.ID, Report: rep, Draft: draft, RawReply: raw}, m, nil
 }
 
 // executeChecklist 顺序执行全部步骤,每步都是本任务 evidence_actions 的白名单动作。
@@ -109,8 +109,8 @@ func collectEvidence(out string, re *regexp.Regexp) []string {
 	return ev
 }
 
-// synthesizeWorkflow 用一次 LLM 调用合成最终报告。
-func (e *Engine) synthesizeWorkflow(ctx context.Context, alert Alert, rb *runbook.Runbook, wr *WorkflowResult, m *Metrics) (Report, error) {
+// synthesizeWorkflow 用一次 LLM 调用合成最终报告;返回草稿协议与有界原文(任务5)。
+func (e *Engine) synthesizeWorkflow(ctx context.Context, alert Alert, rb *runbook.Runbook, wr *WorkflowResult, m *Metrics) (Report, *ReportDraft, string, error) {
 	m.LLMCalls.Add(1)
 	var b strings.Builder
 	b.WriteString(e.systemPrefix(synthesisPrompt()))
@@ -131,9 +131,13 @@ func (e *Engine) synthesizeWorkflow(ctx context.Context, alert Alert, rb *runboo
 		{Role: "user", Content: "输出 JSON 诊断报告。"},
 	}, nil)
 	if err != nil {
-		return Report{}, err
+		return Report{}, nil, "", err
 	}
 	rep := parseReport(reply.Content)
 	rep.RunbookID = rb.ID
-	return rep, nil
+	draft := ParseReportDraft(reply.Content)
+	if draft != nil {
+		draft.RunbookID = rb.ID
+	}
+	return rep, draft, BoundText(reply.Content, 2000), nil
 }

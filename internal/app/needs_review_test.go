@@ -1,6 +1,7 @@
 package app_test
 
-// 阶段5验收补充:伪造证据 → needs_review(受限副本保留,事件终态 needs_review)。
+// 任务5 验收(调度主链路):草稿协议 → gate 校验 → schema_version=2;
+// 伪造引用 → needs_review(受限副本),不再依赖手工注入的校验器。
 
 import (
 	"context"
@@ -16,32 +17,26 @@ import (
 	"akira-reference/internal/storage"
 )
 
-// forgedReportLLM 直接返回携带伪造证据 ID 的报告。
-type forgedReportLLM struct{}
+// forgedDraftLLM 输出携带伪造证据 ID 的草稿协议报告。
+type forgedDraftLLM struct{}
 
-func (forgedReportLLM) Chat(ctx context.Context, msgs []llm.Message, tools []llm.ToolDefinition) (llm.LLMReply, error) {
+func (forgedDraftLLM) Chat(ctx context.Context, msgs []llm.Message, tools []llm.ToolDefinition) (llm.LLMReply, error) {
 	return llm.LLMReply{Content: `{"summary":"磁盘写满","root_cause":"写入失败","severity":"P2",` +
-		`"evidence":["ev-forged0000000000"],"actions":["清理磁盘"]}`}, nil
+		`"evidence":[{"id":"ev-00000000000000ff","start_line":1,"end_line":1}],"actions":["清理磁盘"]}`}, nil
 }
 
-// TestSchedulerNeedsReviewOnForgedEvidence 报告校验器拒绝伪造证据:任务 needs_review,
-// 事件 needs_review,受限副本(原始报告 JSON + validation 标记)持久化。
-func TestSchedulerNeedsReviewOnForgedEvidence(t *testing.T) {
+// TestSchedulerNeedsReviewOnForgedDraft 主入口上的伪造引用被拒绝:needs_review + 受限副本。
+func TestSchedulerNeedsReviewOnForgedDraft(t *testing.T) {
 	store, err := storage.OpenPlatform(filepath.Join(t.TempDir(), "p.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer store.Close()
 
-	eng := &diagnosis.Engine{LLM: forgedReportLLM{}, Toolbox: diagnosis.NewToolbox(), MaxSteps: 4}
+	eng := &diagnosis.Engine{LLM: forgedDraftLLM{}, Toolbox: diagnosis.NewToolbox(), MaxSteps: 4}
 	cfg := testSchedulerConfig(1, 4, 30*time.Second, time.Second)
 	cfg.Mode = "react"
 	s := app.NewScheduler(store, eng, cfg)
-	s.SetReportValidator(func(r diagnosis.Report) []string {
-		return diagnosis.ValidateReport(r, func(id string) bool {
-			return strings.HasPrefix(id, "ev-real") // 只认注册过的证据
-		})
-	})
 
 	id, _, err := s.SubmitAlert(diskFullAlert("disk_full", "write /data: no space left on device"), nil)
 	if err != nil {
@@ -60,26 +55,27 @@ func TestSchedulerNeedsReviewOnForgedEvidence(t *testing.T) {
 	if err != nil || payload == "" {
 		t.Fatalf("restricted copy missing: %q err=%v", payload, err)
 	}
-	if !strings.Contains(payload, "ev-forged0000000000") {
-		t.Fatalf("restricted copy lost original evidence: %q", payload)
+	if !strings.Contains(payload, "ev-00000000000000ff") {
+		t.Fatalf("restricted copy lost original request: %q", payload)
+	}
+	if !strings.Contains(payload, "issues") {
+		t.Fatalf("restricted copy missing issues: %q", payload)
 	}
 }
 
-// TestSchedulerHappyPathStillSucceeds 合法证据引用照常 succeeded。
-func TestSchedulerHappyPathStillSucceeds(t *testing.T) {
+// TestSchedulerSchema2ReportOnMainPath 主链路:mock 草稿协议 → succeeded,
+// 报告 schema_version=2 且引用可由快照重新生成。
+func TestSchedulerSchema2ReportOnMainPath(t *testing.T) {
 	store, err := storage.OpenPlatform(filepath.Join(t.TempDir(), "p.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer store.Close()
 
-	eng := &diagnosis.Engine{LLM: forgedReportLLM{}, Toolbox: diagnosis.NewToolbox(), MaxSteps: 4}
+	eng := mustEngine(t) // mock LLM:草稿协议 + 真实快照取证
 	cfg := testSchedulerConfig(1, 4, 30*time.Second, time.Second)
-	cfg.Mode = "react"
+	cfg.Mode = "workflow"
 	s := app.NewScheduler(store, eng, cfg)
-	s.SetReportValidator(func(r diagnosis.Report) []string {
-		return diagnosis.ValidateReport(r, func(string) bool { return true }) // 全部证据已知
-	})
 
 	id, _, err := s.SubmitAlert(diskFullAlert("disk_full", "write /data: no space left on device"), nil)
 	if err != nil {
@@ -90,5 +86,12 @@ func TestSchedulerHappyPathStillSucceeds(t *testing.T) {
 	inc, _ := store.GetIncident(id)
 	if inc.Status != model.IncidentSucceeded {
 		t.Fatalf("incident status = %q, want succeeded", inc.Status)
+	}
+	payload, err := store.LatestReportByIncident(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(payload, `"schema_version":2`) || !strings.Contains(payload, `"evidence_ref"`) && !strings.Contains(payload, "start_line") {
+		t.Fatalf("schema2 payload wrong: %q", payload)
 	}
 }

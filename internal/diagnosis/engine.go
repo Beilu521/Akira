@@ -42,11 +42,15 @@ type Retriever interface {
 	Search(query string, topK int) []runbook.Match
 }
 
-// Result 是单次诊断的产出。
+// Result 是单次诊断的产出。Draft/RawReply 为任务5草稿协议:
+// Draft 非 nil 表示模型按新协议(evidence 为对象数组)输出,由调度器经
+// ValidateReportForSet 生成 schema_version=2 报告;RawReply 为有界原文。
 type Result struct {
 	Mode      string // react | workflow | workflow->plan | plan
 	RunbookID string // workflow 模式命中时非空
 	Report    Report
+	Draft     *ReportDraft
+	RawReply  string
 }
 
 // Engine 组装诊断策略:LLM 与沙箱工具注入,模式只决定"谁决定取证步骤"。

@@ -137,30 +137,34 @@ func TestDiagnosisMockScripts(t *testing.T) {
 		t.Fatalf("planner branch: %v %q", err, reply.Content)
 	}
 
-	// synthesis 分支:取证到 no space → 报告
+	// synthesis 分支:取证到 no space → 草稿报告(行号取自真实取证输出)
 	reply, _ = m.Chat(ctx, []Message{
-		{Role: "system", Content: "ROLE: synthesis"},
-		{Role: "user", Content: "grep 输出: no space left on device"},
+		{Role: "system", Content: "ROLE: synthesis ev-0123456789abcdef"},
+		{Role: "user", Content: "12:no space left on device"},
 	}, nil)
-	if reply.Content != DiagnosisMockReport {
+	var draft map[string]any
+	if err := json.Unmarshal([]byte(reply.Content), &draft); err != nil {
+		t.Fatalf("synthesis hit branch not JSON: %q", reply.Content)
+	}
+	if draft["summary"] == "" || !strings.Contains(reply.Content, `"start_line":12`) {
 		t.Fatalf("synthesis hit branch: %q", reply.Content)
 	}
 
 	// synthesis 分支:取证到 OOM → OOM 报告(场景由真实输出决定)
 	reply, _ = m.Chat(ctx, []Message{
-		{Role: "system", Content: "ROLE: synthesis"},
-		{Role: "user", Content: "pod killed: OOMKilled"},
+		{Role: "system", Content: "ROLE: synthesis ev-0123456789abcdef"},
+		{Role: "user", Content: "3:pod killed: OOMKilled"},
 	}, nil)
-	if reply.Content != DiagnosisMockOOMReport {
+	if !strings.Contains(reply.Content, "OOM") || !strings.Contains(reply.Content, `"start_line":3`) {
 		t.Fatalf("synthesis oom branch: %q", reply.Content)
 	}
 
-	// synthesis 分支:未取证到 → 降级报告
+	// synthesis 分支:未取证到 → 降级草稿(空证据 → gate 判 needs_review)
 	reply, _ = m.Chat(ctx, []Message{
-		{Role: "system", Content: "ROLE: synthesis"},
+		{Role: "system", Content: "ROLE: synthesis ev-0123456789abcdef"},
 		{Role: "user", Content: "一切正常"},
 	}, nil)
-	if reply.Content != DiagnosisMockReportBlocked {
+	if !strings.Contains(reply.Content, `"evidence":[]`) {
 		t.Fatalf("synthesis miss branch: %q", reply.Content)
 	}
 
@@ -173,12 +177,12 @@ func TestDiagnosisMockScripts(t *testing.T) {
 		t.Fatalf("react tool call: %+v", reply)
 	}
 
-	// react 循环:工具结果命中 no space → 报告
+	// react 循环:工具结果命中 no space → 草稿报告
 	reply, _ = m.Chat(ctx, []Message{
-		{Role: "system", Content: "react"},
-		{Role: "tool", ToolCallID: "c1", Content: "no space left on device"},
+		{Role: "system", Content: "react ev-0123456789abcdef"},
+		{Role: "tool", ToolCallID: "c1", Content: "7:no space left on device"},
 	}, nil)
-	if reply.Content != DiagnosisMockReport {
+	if !strings.Contains(reply.Content, "磁盘空间告警") || !strings.Contains(reply.Content, `"start_line":7`) {
 		t.Fatalf("react final: %q", reply.Content)
 	}
 }

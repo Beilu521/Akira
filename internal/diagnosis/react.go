@@ -49,7 +49,12 @@ func (e *Engine) runReact(ctx context.Context, alert Alert) (Result, *Metrics, e
 	if final == "" {
 		final = fallbackReportJSON
 	}
-	return Result{Mode: "react", Report: parseReport(final)}, m, nil
+	return Result{
+		Mode:     "react",
+		Report:   parseReport(final),
+		Draft:    ParseReportDraft(final),
+		RawReply: BoundText(final, 2000),
+	}, m, nil
 }
 
 // toolCallsWithIDs 返回带 ID 的调用列表:服务端没给 ID 时(如 mock 客户端)
@@ -143,11 +148,36 @@ type Report struct {
 }
 
 func parseReport(s string) Report {
-	var r Report
-	if err := json.Unmarshal([]byte(extractJSON(s)), &r); err != nil {
-		return Report{Summary: oneLine(s), RootCause: "(未按 JSON Schema 输出,降级展示原文)"}
+	// 兼容两种 evidence 形态(任务5):字符串数组(旧)与对象数组(草稿协议)
+	var shim struct {
+		Summary   string            `json:"summary"`
+		RootCause string            `json:"root_cause"`
+		Severity  string            `json:"severity"`
+		Evidence  []json.RawMessage `json:"evidence"`
+		Actions   []string          `json:"actions"`
+		RunbookID string            `json:"runbook_id"`
 	}
-	return r
+	if err := json.Unmarshal([]byte(extractJSON(s)), &shim); err == nil {
+		r := Report{Summary: shim.Summary, RootCause: shim.RootCause, Severity: shim.Severity,
+			Evidence: []string{}, Actions: shim.Actions, RunbookID: shim.RunbookID}
+		for _, raw := range shim.Evidence {
+			var str string
+			if json.Unmarshal(raw, &str) == nil {
+				r.Evidence = append(r.Evidence, str)
+				continue
+			}
+			var ev struct {
+				ID    string `json:"id"`
+				Start int64  `json:"start_line"`
+				End   int64  `json:"end_line"`
+			}
+			if json.Unmarshal(raw, &ev) == nil {
+				r.Evidence = append(r.Evidence, fmt.Sprintf("%s:%d-%d", ev.ID, ev.Start, ev.End))
+			}
+		}
+		return r
+	}
+	return Report{Summary: oneLine(s), RootCause: "(未按 JSON Schema 输出,降级展示原文)"}
 }
 
 // extractJSON 截取回复中的第一个 JSON 对象。

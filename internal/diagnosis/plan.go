@@ -89,11 +89,11 @@ func (e *Engine) runPlan(ctx context.Context, alert Alert) (Result, *Metrics, er
 		results = append(results, more...)
 	}
 
-	rep, err := e.synthesizePlan(ctx, alert, results, hint, m)
+	rep, draft, raw, err := e.synthesizePlan(ctx, alert, results, hint, m)
 	if err != nil {
 		return Result{}, m, err
 	}
-	return Result{Mode: "plan", Report: rep}, m, nil
+	return Result{Mode: "plan", Report: rep, Draft: draft, RawReply: raw}, m, nil
 }
 
 // planHint 返回最相关知识条目的指引;检索即使无可用 workflow,
@@ -179,8 +179,8 @@ func (e *Engine) executePlan(ctx context.Context, p plan, m *Metrics) ([]planSte
 	return out, nil
 }
 
-// synthesizePlan 汇总全部步骤结果,一次调用合成报告。
-func (e *Engine) synthesizePlan(ctx context.Context, alert Alert, results []planStepResult, hint string, m *Metrics) (Report, error) {
+// synthesizePlan 汇总全部步骤结果,一次调用合成报告;返回草稿协议与有界原文(任务5)。
+func (e *Engine) synthesizePlan(ctx context.Context, alert Alert, results []planStepResult, hint string, m *Metrics) (Report, *ReportDraft, string, error) {
 	m.LLMCalls.Add(1)
 	var b strings.Builder
 	b.WriteString(e.systemPrefix(synthesisPrompt()))
@@ -200,9 +200,9 @@ func (e *Engine) synthesizePlan(ctx context.Context, alert Alert, results []plan
 		{Role: "user", Content: "输出 JSON 诊断报告。"},
 	}, nil)
 	if err != nil {
-		return Report{}, err
+		return Report{}, nil, "", err
 	}
-	return parseReport(reply.Content), nil
+	return parseReport(reply.Content), ParseReportDraft(reply.Content), BoundText(reply.Content, 2000), nil
 }
 
 func renderFailures(rs []planStepResult) string {

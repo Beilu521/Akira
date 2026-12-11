@@ -218,7 +218,7 @@ func TestReactLoopEchoesToolCallIDs(t *testing.T) {
 		{ToolName: "evidence_actions", ToolArgs: `{"action":"list_evidence"}`, ToolCallID: "call_abc123",
 			ToolCalls: []llm.ToolCall{{ID: "call_abc123", Type: "function",
 				Function: llm.Function{Name: "evidence_actions", Arguments: `{"action":"list_evidence"}`}}}},
-		{Content: llm.DiagnosisMockReport},
+		{Content: llm.DiagnosisMockLegacyReport},
 	}}
 	e := &Engine{LLM: lm, Toolbox: NewToolbox(), MaxSteps: 4}
 	res, _, err := e.runReact(context.Background(), Alert{ID: "a1", Title: "磁盘满"})
@@ -257,7 +257,7 @@ func TestReactLoopEchoesToolCallIDs(t *testing.T) {
 func TestReactLoopSynthesizesIDsForBareReplies(t *testing.T) {
 	lm := &scriptedLLM{replies: []llm.LLMReply{
 		{ToolName: "evidence_actions", ToolArgs: `{"action":"list_evidence"}`},
-		{Content: llm.DiagnosisMockReport},
+		{Content: llm.DiagnosisMockLegacyReport},
 	}}
 	e := &Engine{LLM: lm, Toolbox: NewToolbox(), MaxSteps: 4}
 	if _, _, err := e.runReact(context.Background(), Alert{ID: "a1", Title: "磁盘满"}); err != nil {
@@ -279,7 +279,7 @@ func TestReactLoopSynthesizesIDsForBareReplies(t *testing.T) {
 func TestReactUnknownToolGetsErrorReply(t *testing.T) {
 	lm := &scriptedLLM{replies: []llm.LLMReply{
 		{ToolName: "does_not_exist", ToolArgs: `{}`},
-		{Content: llm.DiagnosisMockReport},
+		{Content: llm.DiagnosisMockLegacyReport},
 	}}
 	e := &Engine{LLM: lm, Toolbox: NewToolbox(), MaxSteps: 4}
 	res, _, err := e.runReact(context.Background(), Alert{ID: "a1", Title: "磁盘满"})
