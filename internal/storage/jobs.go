@@ -224,6 +224,27 @@ func (s *SQLiteStore) LatestReportPayload(jobID string) (string, error) {
 	return payload, nil
 }
 
+// RecentJobs 最近 limit 条任务(仪表盘/状态查询)。
+func (s *SQLiteStore) RecentJobs(limit int) ([]*model.Job, error) {
+	rows, err := s.db.Query(`SELECT id, incident_id, state, attempt, version, owner,
+		last_error_code, next_run_at_ms, lease_until_ms FROM diagnosis_jobs
+		ORDER BY updated_ms DESC, id DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("查任务失败: %w", err)
+	}
+	defer rows.Close()
+	var out []*model.Job
+	for rows.Next() {
+		j := &model.Job{}
+		if err := rows.Scan(&j.ID, &j.IncidentID, &j.State, &j.Attempt, &j.Version, &j.Owner,
+			&j.LastErrorCode, &j.NextRunAtMS, &j.LeaseUntilMS); err != nil {
+			return nil, fmt.Errorf("读任务行失败: %w", err)
+		}
+		out = append(out, j)
+	}
+	return out, rows.Err()
+}
+
 // LatestReportByIncident 返回事件最后一个任务的最新报告载荷(status/查历史用)。
 func (s *SQLiteStore) LatestReportByIncident(incidentID string) (string, error) {
 	var payload string

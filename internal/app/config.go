@@ -26,6 +26,7 @@ type Config struct {
 		PollIntervalMS int      `yaml:"poll_interval_ms"`
 		MaxLineBytes   int      `yaml:"max_line_bytes"`
 		FromStart      bool     `yaml:"from_start"`
+		K8s            K8sWatch `yaml:"k8s"`
 	} `yaml:"watch"`
 	Incident struct {
 		AggregateWindowSeconds int `yaml:"aggregate_window_seconds"`
@@ -53,10 +54,25 @@ type Config struct {
 		Enabled bool   `yaml:"enabled"`
 		Addr    string `yaml:"addr"`
 	} `yaml:"server"`
+	Notifications struct {
+		Enabled        bool   `yaml:"enabled"`
+		WebhookURL     string `yaml:"webhook_url"`
+		TimeoutSeconds int    `yaml:"timeout_seconds"`
+	} `yaml:"notifications"`
 	Rules []model.Rule `yaml:"rules"`
 
 	// 解析后的派生值(非 YAML 字段)
 	configDir string `yaml:"-"`
+}
+
+// K8sWatch 是 K8s 采集器的配置(阶段7独立里程碑)。
+// 声明的真实资源与权限:kubectl --namespace <ns> get events / get pods,只读;
+// 需要本机 kubeconfig 具备目标命名空间 events/pods 的读权限。
+type K8sWatch struct {
+	Enabled        bool   `yaml:"enabled"`
+	Namespace      string `yaml:"namespace"`
+	Context        string `yaml:"context"`
+	PollIntervalMS int    `yaml:"poll_interval_ms"`
 }
 
 // Credentials 是运行时凭据:只从环境读取后显式传入,不落配置文件。
@@ -132,6 +148,15 @@ func applyDefaults(cfg *Config) {
 	}
 	if cfg.Executor.CommandTimeoutSeconds == 0 {
 		cfg.Executor.CommandTimeoutSeconds = 15
+	}
+	if cfg.Notifications.TimeoutSeconds == 0 {
+		cfg.Notifications.TimeoutSeconds = 10
+	}
+	if cfg.Watch.K8s.Namespace == "" {
+		cfg.Watch.K8s.Namespace = "default"
+	}
+	if cfg.Watch.K8s.PollIntervalMS == 0 {
+		cfg.Watch.K8s.PollIntervalMS = 3000
 	}
 }
 
@@ -253,8 +278,8 @@ func validateRules(rules []model.Rule) error {
 	return nil
 }
 
-// EnforceLite 应用 --lite 硬策略:拒绝真实模型、Docker 执行器与外部服务,
-// Lite 必须零网络、零 Docker(手册 §6.3)。
+// EnforceLite 应用 --lite 硬策略:拒绝真实模型、Docker 执行器、外部通知渠道与
+// K8s 采集,Lite 必须零网络(手册 §6.3)。
 func (c *Config) EnforceLite() error {
 	c.Mode = "lite"
 	if c.LLM.Provider == "real" {
@@ -265,6 +290,12 @@ func (c *Config) EnforceLite() error {
 	}
 	if c.Server.Enabled {
 		return fmt.Errorf("lite 硬策略禁止启用外部服务端(server.enabled=true)")
+	}
+	if c.Notifications.WebhookURL != "" {
+		return fmt.Errorf("lite 硬策略禁止外部通知渠道(notifications.webhook_url);Lite 下通知只记账不发送")
+	}
+	if c.Watch.K8s.Enabled {
+		return fmt.Errorf("lite 硬策略禁止 K8s 采集(watch.k8s.enabled=true);kubectl 会访问集群网络")
 	}
 	c.LLM.Provider = "mock"
 	c.Executor.Type = "mock"

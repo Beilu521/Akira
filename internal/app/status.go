@@ -61,14 +61,7 @@ func LoadStatus(dataDir string, limit int) (*StatusSnapshot, error) {
 
 // LatestReport 查询指定事件的最新报告载荷(status/diagnose 查历史用)。
 func LatestReport(dataDir string, incidentID string) (string, error) {
-	dbPath := filepath.Join(dataDir, "akira.db")
-	if lock, err := ReadInstanceLock(dataDir); err == nil && lock.DbPath != "" {
-		dbPath = lock.DbPath
-	}
-	if _, err := os.Stat(dbPath); os.IsNotExist(err) {
-		return "", nil
-	}
-	store, err := storage.OpenPlatform(dbPath)
+	store, _, err := openStatusStore(dataDir)
 	if err != nil {
 		return "", err
 	}
@@ -77,6 +70,5 @@ func LatestReport(dataDir string, incidentID string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// 事件当前没有活跃 Job(已终态)时,取该事件最后一个 Job 的报告
 	return store.LatestReportByIncident(inc.ID)
 }

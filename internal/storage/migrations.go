@@ -70,6 +70,36 @@ var migrations = []migration{
 			)`,
 		},
 	},
+	{
+		version: 2,
+		stmts: []string{
+			// 通知流水(阶段6/7):终态事件产生通知,发送器只在 Full 模式接入;Lite 记 suppressed
+			`CREATE TABLE IF NOT EXISTS notifications (
+				id          INTEGER PRIMARY KEY AUTOINCREMENT,
+				incident_id TEXT NOT NULL,
+				job_id      TEXT NOT NULL,
+				channel     TEXT NOT NULL DEFAULT 'webhook',
+				status      TEXT NOT NULL DEFAULT 'pending',
+				payload     TEXT NOT NULL DEFAULT '',
+				error       TEXT NOT NULL DEFAULT '',
+				created_ms  INTEGER NOT NULL,
+				sent_ms     INTEGER NOT NULL DEFAULT 0
+			)`,
+			`CREATE INDEX IF NOT EXISTS idx_notifications_pending ON notifications(status, created_ms)`,
+			// 审批台账(阶段7):报告建议动作的人工审批记录;仅记账,不自动执行任何修复
+			`CREATE TABLE IF NOT EXISTS approvals (
+				id          INTEGER PRIMARY KEY AUTOINCREMENT,
+				incident_id TEXT NOT NULL,
+				action_index INTEGER NOT NULL,
+				action_text TEXT NOT NULL DEFAULT '',
+				approver    TEXT NOT NULL,
+				note        TEXT NOT NULL DEFAULT '',
+				status      TEXT NOT NULL DEFAULT 'granted',
+				created_ms  INTEGER NOT NULL,
+				UNIQUE(incident_id, action_index)
+			)`,
+		},
+	},
 }
 
 // applyMigrations 幂等应用全部未执行迁移;每个版本一个事务。

@@ -1,0 +1,137 @@
+package app
+
+// Notifier:通知发送 worker(阶段6/7)。终态事件产生的 pending 通知在此消费:
+// Full 模式接 webhook 发送器;Lite 无发送器,通知标 suppressed(记录保留,不外呼)。
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"time"
+
+	"akira-reference/internal/storage"
+)
+
+// NotifierConfig 通知配置。
+type NotifierConfig struct {
+	WebhookURL     string        // 空 = 无发送器(仅记账)
+	Timeout        time.Duration // 单次发送超时,默认 10s
+	PollInterval   time.Duration // 待发轮询周期,默认 1s
+	MaxPayloadText int           // 报告摘要截断长度,默认 300
+}
+
+// Notifier 是通知消费循环。
+type Notifier struct {
+	store *storage.SQLiteStore
+	cfg   NotifierConfig
+	http  *http.Client
+	logf  func(format string, args ...any)
+}
+
+func NewNotifier(store *storage.SQLiteStore, cfg NotifierConfig) *Notifier {
+	if cfg.Timeout <= 0 {
+		cfg.Timeout = 10 * time.Second
+	}
+	if cfg.PollInterval <= 0 {
+		cfg.PollInterval = time.Second
+	}
+	if cfg.MaxPayloadText <= 0 {
+		cfg.MaxPayloadText = 300
+	}
+	return &Notifier{
+		store: store,
+		cfg:   cfg,
+		http:  &http.Client{Timeout: cfg.Timeout},
+	}
+}
+
+// SetLogf 注入过程日志;未设置时静默。
+func (n *Notifier) SetLogf(f func(format string, args ...any)) { n.logf = f }
+
+func (n *Notifier) log(format string, args ...any) {
+	if n.logf != nil {
+		n.logf(format, args...)
+	}
+}
+
+// Run 阻塞消费通知直到 ctx 取消;数据库不可写时记录错误后继续(下轮重试)。
+func (n *Notifier) Run(ctx context.Context) error {
+	ticker := time.NewTicker(n.cfg.PollInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+			n.drain(ctx)
+		}
+	}
+}
+
+func (n *Notifier) drain(ctx context.Context) {
+	pending, err := n.store.PendingNotifications(32)
+	if err != nil {
+		n.log("[notifier] 读取待发通知失败: %v", err)
+		return
+	}
+	for _, notice := range pending {
+		if ctx.Err() != nil {
+			return
+		}
+		n.deliver(ctx, notice)
+	}
+}
+
+// deliver 单条通知投递:无发送器 → suppressed;发送成功/失败 → sent/failed。
+func (n *Notifier) deliver(ctx context.Context, notice *storage.Notification) {
+	if n.cfg.WebhookURL == "" {
+		// Lite 硬策略:无外部通知渠道,只记录,绝不外呼
+		if err := n.store.FinishNotification(notice.ID, storage.NotifySuppressed, "no channel configured (lite/off)"); err != nil {
+			n.log("[notifier] 通知 %d 写回失败: %v", notice.ID, err)
+		}
+		return
+	}
+	body, err := json.Marshal(map[string]string{
+		"incident_id": notice.IncidentID,
+		"job_id":      notice.JobID,
+		"payload":     truncateText(notice.Payload, n.cfg.MaxPayloadText),
+	})
+	if err != nil {
+		_ = n.store.FinishNotification(notice.ID, storage.NotifyFailed, err.Error())
+		return
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, n.cfg.WebhookURL, bytes.NewReader(body))
+	if err != nil {
+		_ = n.store.FinishNotification(notice.ID, storage.NotifyFailed, err.Error())
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := n.http.Do(req)
+	if err != nil {
+		_ = n.store.FinishNotification(notice.ID, storage.NotifyFailed, err.Error())
+		n.log("[notifier] 通知 %d 发送失败: %v", notice.ID, err)
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		errMsg := fmt.Sprintf("webhook returned %d", resp.StatusCode)
+		_ = n.store.FinishNotification(notice.ID, storage.NotifyFailed, errMsg)
+		n.log("[notifier] 通知 %d 被拒: %s", notice.ID, errMsg)
+		return
+	}
+	if err := n.store.FinishNotification(notice.ID, storage.NotifySent, ""); err != nil {
+		n.log("[notifier] 通知 %d 写回失败: %v", notice.ID, err)
+		return
+	}
+	n.log("[notifier] 通知 %d 已发送 incident=%s", notice.ID, notice.IncidentID)
+}
+
+func truncateText(s string, max int) string {
+	rs := []rune(s)
+	if len(rs) <= max {
+		return s
+	}
+	return string(rs[:max]) + "..."
+}

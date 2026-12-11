@@ -8,6 +8,8 @@ package app
 import (
 	"context"
 	"fmt"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sync"
@@ -31,6 +33,7 @@ type Runtime struct {
 	eng      *diagnosis.Engine
 	llmMode  string
 	sched    *Scheduler
+	notifier *Notifier
 	detector *detector.HotEngine
 	logf     func(format string, args ...any)
 	// metricsStop 关闭可选的 /metrics HTTP 端点(full + server.enabled;Lite 恒为 nil)
@@ -151,20 +154,43 @@ func StartRuntime(cfg *Config, creds Credentials) (*Runtime, error) {
 	})
 
 	lock.DbPath = dbPath
-	// 可选 /metrics 端点:Lite 恒关闭(硬策略),full + server.enabled 才启动
+	// 通知发送器:Lite 无 webhook 渠道 → 只记账(suppressed);Full + webhook 才外发
+	notifier := NewNotifier(store, NotifierConfig{WebhookURL: cfg.Notifications.WebhookURL})
+	notifier.SetLogf(rt.logfOf())
+	rt.notifier = notifier
+	rt.sched.SetNotifier(notifier)
+
+	// 可选 HTTP 端点:Lite 恒关闭(硬策略),full + server.enabled 才启动;
+	// 同一端口承载 /metrics(指标)与 /(平台仪表盘 + REST)
 	if cfg.Server.Enabled {
-		stopMetrics, err := metrics.StartServer(cfg.Server.Addr)
+		mux := http.NewServeMux()
+		mux.Handle("/metrics", metrics.Handler())
+		dash := NewDashboard(store)
+		dash.Register(mux)
+		mux.HandleFunc("/", dash.Index)
+		ln, err := net.Listen("tcp", cfg.Server.Addr)
 		if err != nil {
 			_ = store.Close()
 			_ = release()
-			return nil, fmt.Errorf("启动指标端点失败: %w", err)
+			return nil, fmt.Errorf("启动 HTTP 端点失败: %w", err)
 		}
-		rt.metricsStop = stopMetrics
-		rt.log("[runtime] 指标端点: http://%s/metrics", cfg.Server.Addr)
+		srv := &http.Server{Handler: mux, ReadHeaderTimeout: 3 * time.Second}
+		go func() { _ = srv.Serve(ln) }()
+		rt.metricsStop = func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			_ = srv.Shutdown(ctx)
+		}
+		rt.log("[runtime] 仪表盘/指标: http://%s/", cfg.Server.Addr)
 	}
 	rt.log("[runtime] ready mode=%s llm=%s executor=%s data=%s rules=%d watch=%d",
 		cfg.Mode, actualMode, cfg.Executor.Type, dbPath, len(rules), len(cfg.Watch.Paths))
 	return rt, nil
+}
+
+// logfOf 延迟取 logf(StartRuntime 阶段 SetLogf 尚未调用)。
+func (r *Runtime) logfOf() func(format string, args ...any) {
+	return func(format string, args ...any) { r.log(format, args...) }
 }
 
 // Run 阻塞运行:采集 → 检测 → 事件提交 → 调度诊断;
@@ -177,6 +203,14 @@ func (r *Runtime) Run(ctx context.Context) error {
 
 	schedDone := make(chan error, 1)
 	go func() { schedDone <- r.sched.Run(sctx) }()
+	// 通知消费循环:终态事件 → pending 通知 → 发送/记账
+	notifierDone := make(chan struct{})
+	if r.notifier != nil {
+		go func() {
+			defer close(notifierDone)
+			_ = r.notifier.Run(sctx)
+		}()
+	}
 
 	// 采集:多文件行流合流(生产者关闭 channel,等待全部源退出的协调者关闭)
 	type taggedLine struct{ path, line string }
@@ -218,6 +252,22 @@ func (r *Runtime) Run(ctx context.Context) error {
 		}
 	}()
 
+	// K8s 采集(阶段7,可选):kubectl 只读拉取事件/Pod 状态,归一化后进同一检测管线
+	k8sDone := make(chan struct{})
+	if r.cfg.Watch.K8s.Enabled {
+		collector := NewK8sCollector(K8sCollectorConfig{
+			Namespace:    r.cfg.Watch.K8s.Namespace,
+			Context:      r.cfg.Watch.K8s.Context,
+			PollInterval: time.Duration(r.cfg.Watch.K8s.PollIntervalMS) * time.Millisecond,
+		})
+		collector.SetLogf(r.logfOf())
+		source := "k8s://" + r.cfg.Watch.K8s.Namespace
+		go func() {
+			defer close(k8sDone)
+			_ = collector.Run(wctx, func(line string) { r.submitLine(source, line) })
+		}()
+	}
+
 	// 停止控制:轮询数据目录的停止请求(token 匹配才生效)
 	stopCh := make(chan struct{})
 	poll := time.NewTicker(200 * time.Millisecond)
@@ -251,6 +301,12 @@ func (r *Runtime) Run(ctx context.Context) error {
 		wcancel()
 		<-consumerDone
 		scancel()
+		if r.notifier != nil {
+			select {
+			case <-notifierDone:
+			case <-time.After(5 * time.Second):
+			}
+		}
 		<-schedDone
 		_ = r.store.Close()
 		_ = r.release()
@@ -265,8 +321,20 @@ func (r *Runtime) Run(ctx context.Context) error {
 	case <-time.After(10 * time.Second):
 		r.log("[runtime] 采集退出超时,强制继续")
 	}
-	// 2. 停领取:调度器取消本实例在途任务并等待 workers 全部退出
+	if r.cfg.Watch.K8s.Enabled {
+		select {
+		case <-k8sDone:
+		case <-time.After(10 * time.Second):
+			r.log("[runtime] K8s 采集退出超时,强制继续")
+		}
+	}
+	// 2. 停通知 → 停领取:调度器取消本实例在途任务并等待 workers 全部退出
 	scancel()
+	select {
+	case <-notifierDone:
+	case <-time.After(5 * time.Second):
+		r.log("[runtime] 通知循环退出超时,强制继续")
+	}
 	<-schedDone
 	// 3. 关闭 DB → 关闭指标端点 → 释放锁 → 清理停止请求
 	if err := r.store.Close(); err != nil {

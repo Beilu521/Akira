@@ -47,6 +47,8 @@ type Scheduler struct {
 	logf  func(format string, args ...any)
 	// validateReport 可选的报告校验器(手册 §8.5):返回非空问题列表 → needs_review
 	validateReport func(diagnosis.Report) []string
+	// notifier 可选通知发送器(阶段7):终态事件产生通知流水;nil 时不产生
+	notifier *Notifier
 }
 
 // NewScheduler 构造调度器;owner 标识本实例(租约与取消都按 owner 隔离)。
@@ -90,6 +92,19 @@ func (s *Scheduler) SetLogf(f func(format string, args ...any)) { s.logf = f }
 
 // SetReportValidator 注入报告校验器;校验失败 → needs_review(带受限副本),不阻断主链路。
 func (s *Scheduler) SetReportValidator(f func(diagnosis.Report) []string) { s.validateReport = f }
+
+// SetNotifier 注入通知发送器;终态(succeeded/failed/needs_review)产生通知流水。
+func (s *Scheduler) SetNotifier(n *Notifier) { s.notifier = n }
+
+// notifyTerminal 终态落库成功后创建通知;通知创建失败不回滚诊断结果,只记录。
+func (s *Scheduler) notifyTerminal(job *model.Job, status, payload string) {
+	if s.notifier == nil {
+		return
+	}
+	if _, err := s.store.CreateNotification(job.IncidentID, job.ID, "webhook", payload); err != nil {
+		s.log("[scheduler] 通知创建失败 incident=%s job=%s: %v", job.IncidentID, job.ID, err)
+	}
+}
 
 func (s *Scheduler) log(format string, args ...any) {
 	if s.logf != nil {
@@ -201,6 +216,9 @@ func (s *Scheduler) execute(ctx context.Context, job *model.Job) {
 			return
 		}
 		metrics.PlatformIncidentsTotal.WithLabelValues(status).Inc()
+		if status == "failed" {
+			s.notifyTerminal(job, "failed", fmt.Sprintf(`{"status":"failed","error_code":%q}`, code))
+		}
 		return
 	}
 	payload, _ := json.Marshal(res.Report)
@@ -212,6 +230,7 @@ func (s *Scheduler) execute(ctx context.Context, job *model.Job) {
 				return
 			}
 			s.recordMetrics("needs_review", m, dur)
+			s.notifyTerminal(job, "needs_review", string(payload))
 			s.log("[scheduler] job %s needs_review: %s", job.ID, strings.Join(issues, "; "))
 			return
 		}
@@ -221,6 +240,7 @@ func (s *Scheduler) execute(ctx context.Context, job *model.Job) {
 		return
 	}
 	s.recordMetrics("succeeded", m, dur)
+	s.notifyTerminal(job, "succeeded", string(payload))
 	s.log("[scheduler] job %s succeeded mode=%s llm=%d tools=%d steps=%d 耗时=%s",
 		job.ID, res.Mode, m.LLMCalls.Load(), m.ToolCalls.Load(), m.Steps.Load(), dur.Round(time.Millisecond))
 }
