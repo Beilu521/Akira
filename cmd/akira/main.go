@@ -61,6 +61,7 @@ func main() {
   status   查看实例运行状态与事件历史
   approve  审批事件报告中的建议动作(仅记账,不执行修复)
   approvals 查看审批台账
+  tray     Windows 托盘:平台状态气泡通知 + 打开数据目录(其他平台不可用)
   serve    HTTP 服务模式:REST API + Prometheus 指标端点
   init     交互式初始化:引导填 API 配置 + 连通性测试
   mcp      MCP 服务器:把工具暴露给任意 MCP 客户端(Claude Desktop 等)
@@ -75,7 +76,7 @@ func main() {
 	root.PersistentPreRun = func(cmd *cobra.Command, args []string) {
 		setupLogger()
 	}
-	root.AddCommand(demoCmd(), watchCmd(), analyzeCmd(), historyCmd(), costCmd(), evalCmd(), evalLoghubCmd(), evalRetrievalCmd(), diagnoseCmd(), startCmd(), stopCmd(), statusCmd(), approveCmd(), approvalsCmd(), serveCmd(), mcpCmd(), initCmd(), versionCmd())
+	root.AddCommand(demoCmd(), watchCmd(), analyzeCmd(), historyCmd(), costCmd(), evalCmd(), evalLoghubCmd(), evalRetrievalCmd(), diagnoseCmd(), startCmd(), stopCmd(), statusCmd(), approveCmd(), approvalsCmd(), trayCmd(), serveCmd(), mcpCmd(), initCmd(), versionCmd())
 	if err := root.Execute(); err != nil {
 		os.Exit(1)
 	}
