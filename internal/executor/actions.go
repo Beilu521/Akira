@@ -85,7 +85,12 @@ func (t *EvidenceActionsTool) Execute(ctx context.Context, args string) (string,
 		}
 		argv = BuildActionArgv(req, argvPath)
 		if t.image != "" {
-			argv = DockerActionArgs(t.image, t.root, argv)
+			// CPU 配额随执行器配置传入(有上限,见 policy 校验)
+			cpus := DefaultCPUs
+			if d, ok := t.ex.(DockerExecutor); ok && d.CPUs != "" {
+				cpus = d.CPUs
+			}
+			argv = DockerActionArgs(t.image, t.root, cpus, argv)
 		}
 	}
 	out, err := t.ex.Run(ctx, argv)

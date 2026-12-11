@@ -149,13 +149,17 @@ func StartRuntime(cfg *Config, creds Credentials) (*Runtime, error) {
 	}
 
 	lease := time.Duration(cfg.DiagTimeoutSeconds())*time.Second + 30*time.Second
-	// 任务3:执行器选择 —— Lite 一律 Native(Go 原生读快照,零进程派生);
-	// Full 用 Docker(任务4 接入任务级容器与配置传递)
+	// 任务3/4:执行器选择 —— Lite 一律 Native(Go 原生读快照,零进程派生);
+	// Full 用 Docker,并按任务包装(TaskScopedExecutor:容器身份/清理/配置传递)
 	var jobExec executor.Executor
+	var dockerExec *executor.DockerExecutor
 	if cfg.Mode == "lite" {
 		jobExec = executor.NativeExecutor{}
 	} else {
-		jobExec = executor.DockerExecutor{MaxOut: int64(cfg.Executor.OutputLimitBytes)}
+		dockerExec = &executor.DockerExecutor{
+			MaxOut: int64(cfg.Executor.OutputLimitBytes),
+			CPUs:   cfg.Executor.CPUs,
+		}
 	}
 	rt.sched = NewScheduler(store, diagEng, SchedulerConfig{
 		Mode:            cfg.Diagnosis.Mode,
@@ -169,6 +173,7 @@ func StartRuntime(cfg *Config, creds Credentials) (*Runtime, error) {
 		SweepInterval:   time.Second,
 		EvidenceRoot:    evidenceDir,
 		Executor:        jobExec,
+		Docker:          dockerExec,
 		Image:           cfg.Executor.Image,
 	})
 

@@ -36,7 +36,8 @@ type SchedulerConfig struct {
 	SweepInterval   time.Duration // 补扫周期(租约恢复 + 到期兜底)
 	EvidenceRoot    string        // 证据快照根目录(任务2:空 = 不启用快照校验)
 	Executor        executor.Executor
-	Image           string // Full 模式容器镜像;Lite 忽略
+	Docker          *executor.DockerExecutor // Full:任务级容器执行(任务4)
+	Image           string                   // Full 模式容器镜像;Lite 忽略
 }
 
 // Scheduler 依赖注入的调度器。
@@ -54,9 +55,11 @@ type Scheduler struct {
 	notifier *Notifier
 	// evidence 快照服务(任务2):Job.SnapshotID 的加载与校验
 	evidence *EvidenceService
-	// executor/image 任务级执行器(任务3):lite→NativeExecutor,full→DockerExecutor
+	// executor/image 任务级执行器(任务3):lite→NativeExecutor
 	executor executor.Executor
-	image    string
+	// docker 非 nil 时按任务包装 TaskScopedExecutor(任务4:容器身份/清理)
+	docker *executor.DockerExecutor
+	image  string
 }
 
 // NewScheduler 构造调度器;owner 标识本实例(租约与取消都按 owner 隔离)。
@@ -97,6 +100,7 @@ func NewScheduler(store *storage.SQLiteStore, eng *diagnosis.Engine, cfg Schedul
 		s.evidence = &EvidenceService{Root: cfg.EvidenceRoot}
 	}
 	s.executor = cfg.Executor
+	s.docker = cfg.Docker
 	s.image = cfg.Image
 	return s
 }
@@ -220,8 +224,13 @@ func (s *Scheduler) execute(ctx context.Context, job *model.Job) {
 		metrics.PlatformIncidentsTotal.WithLabelValues("failed").Inc()
 		return
 	}
-	// 任务3:任务级引擎 —— 独立工具箱 + 本任务快照解析器;Full 走容器路径映射
-	jobEng, err := BuildJobEngine(s.eng, *job, set, s.executor, s.image)
+	// 任务3/4:任务级执行器 —— Full 走 TaskScopedExecutor(容器身份 + 清理),
+	// Lite 走 Native;不同任务的容器名/label 互不冲突
+	var ex executor.Executor = s.executor
+	if s.docker != nil {
+		ex = executor.NewTaskScopedExecutor(*s.docker, job.ID, job.Attempt)
+	}
+	jobEng, err := BuildJobEngine(s.eng, *job, set, ex, s.image)
 	if err != nil {
 		s.log("[scheduler] job %s 任务引擎构建失败: %v", job.ID, err)
 		_ = s.store.FailJob(job.ID, s.owner, job.Attempt, "job_engine_failed", false, 0, s.cfg.MaxAttempts, time.Now())

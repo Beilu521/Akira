@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"akira-reference/internal/model"
@@ -54,6 +55,7 @@ type Config struct {
 		Image                 string `yaml:"image"`
 		OutputLimitBytes      int    `yaml:"output_limit_bytes"`
 		CommandTimeoutSeconds int    `yaml:"command_timeout_seconds"`
+		CPUs                  string `yaml:"cpus"` // CPU 配额,如 0.5(上限 2)
 	} `yaml:"executor"`
 	Server struct {
 		Enabled bool   `yaml:"enabled"`
@@ -154,6 +156,9 @@ func applyDefaults(cfg *Config) {
 	if cfg.Executor.CommandTimeoutSeconds == 0 {
 		cfg.Executor.CommandTimeoutSeconds = 15
 	}
+	if cfg.Executor.CPUs == "" {
+		cfg.Executor.CPUs = "0.5"
+	}
 	if cfg.Notifications.TimeoutSeconds == 0 {
 		cfg.Notifications.TimeoutSeconds = 10
 	}
@@ -252,6 +257,9 @@ func validateConfig(cfg *Config) error {
 	}
 	if cfg.Executor.OutputLimitBytes < 0 || cfg.Executor.CommandTimeoutSeconds < 0 {
 		return fmt.Errorf("executor 限额不能为负")
+	}
+	if v, err := strconv.ParseFloat(cfg.Executor.CPUs, 64); err != nil || v < 0.1 || v > 2 {
+		return fmt.Errorf("executor.cpus 必须在 0.1-2 之间, got %q", cfg.Executor.CPUs)
 	}
 	if cfg.Server.Enabled && cfg.Server.Addr == "" {
 		return fmt.Errorf("server.enabled=true 时必须提供 server.addr")

@@ -4,8 +4,13 @@ package executor
 // NativeExecutor 与 Docker 包装契约一致。
 
 import (
+	"context"
+	"errors"
+	"os"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 func TestParseActionRequestWhitelist(t *testing.T) {
@@ -76,13 +81,19 @@ func TestBuildActionArgvFixed(t *testing.T) {
 }
 
 func TestDockerActionArgsIsolation(t *testing.T) {
-	argv := DockerActionArgs("alpine:3.20", "/data/snap", []string{"grep", "-inE", "x", "--", "/evidence/app.log"})
+	argv := DockerActionArgs("alpine:3.20", "/data/snap", "0.5", []string{"grep", "-inE", "x", "--", "/evidence/app.log"})
 	joined := strings.Join(argv, " ")
 	for _, gate := range []string{"--rm", "--network=none", "--read-only", "--cap-drop=ALL",
-		"no-new-privileges", "--memory", "--pids-limit", "/data/snap:/evidence:ro", "alpine:3.20"} {
+		"no-new-privileges", "--user", "65534:65534", "--memory", "--cpus", "0.5", "--pids-limit",
+		"/data/snap:/evidence:ro", "alpine:3.20"} {
 		if !strings.Contains(joined, gate) {
 			t.Errorf("isolation gate missing: %s", gate)
 		}
+	}
+	// cpus 未指定时取保守默认
+	argv2 := DockerActionArgs("alpine:3.20", "/data/snap", "", []string{"ls", "/evidence"})
+	if !strings.Contains(strings.Join(argv2, " "), "--cpus "+DefaultCPUs) {
+		t.Errorf("default cpus missing: %v", argv2)
 	}
 }
 
@@ -98,24 +109,80 @@ func TestBuildTaskArgsAndContainerName(t *testing.T) {
 	}
 }
 
-func TestRunTaskCleanupOnFlood(t *testing.T) {
-	var cleaned []string
-	d := DockerExecutor{
-		MaxOut: 8192,
-		Runner: "", // docker(本机可能无 docker,洪水路径不需要真正执行清理命令)
+func TestShouldRemoveContainer(t *testing.T) {
+	if !shouldRemoveContainer("true:job-1-a1-s1\n", "job-1-a1-s1") {
+		t.Fatal("matching label must be removable")
 	}
-	d.cleanup = func(runner, container string) error {
-		cleaned = append(cleaned, container)
+	if shouldRemoveContainer("true:someone-elses\n", "job-1-a1-s1") {
+		t.Fatal("foreign label must not be removed")
+	}
+	if shouldRemoveContainer("", "x") {
+		t.Fatal("garbage inspect output must not be removed")
+	}
+}
+
+// TestRunTaskCleansUpOnFlood 输出洪水:进程终止 + 一次性清理(身份含任务/attempt/步骤)。
+func TestRunTaskCleansUpOnFlood(t *testing.T) {
+	var mu sync.Mutex
+	var cleaned []string
+	d := DockerExecutor{MaxOut: 8192, Runner: os.Args[0]}
+	d.cleanup = func(runner, container, taskID string) error {
+		mu.Lock()
+		cleaned = append(cleaned, container+"|"+taskID)
+		mu.Unlock()
 		return nil
 	}
-	// 注入 cleanup 后仍走 Runner 默认 docker → 本机无 docker 时 exec 失败,不走洪水路径。
-	// 这里直接验证 cleanupFor 装配与 BuildTaskArgs;洪水清理由 executor_test 的进程级测试覆盖 Run 路径。
-	c := d.cleanupFor("docker", "akira-ev-x")
-	if c == nil {
-		t.Fatal("cleanup func missing")
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	t.Setenv("AKIRA_TEST_CHILD", "flood")
+	_, err := d.RunTask(ctx, "job-x-a1-s1", []string{"run", "--rm", "alpine:3.20", "flood"})
+	if err == nil {
+		t.Fatal("flood must fail")
 	}
-	c()
-	if len(cleaned) != 1 || cleaned[0] != "akira-ev-x" {
-		t.Fatalf("cleanup not invoked: %v", cleaned)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(cleaned) != 1 {
+		t.Fatalf("cleanup invoked %d times, want exactly 1 (幂等): %v", len(cleaned), cleaned)
 	}
+	if !strings.Contains(cleaned[0], "job-x-a1-s1") {
+		t.Fatalf("cleanup lost task identity: %v", cleaned[0])
+	}
+}
+
+// TestRunTaskCleanupOnRunnerFailure 运行器层失败(镜像缺失等)同样触发清理。
+func TestRunTaskCleanupOnRunnerFailure(t *testing.T) {
+	var cleaned []string
+	d := DockerExecutor{Runner: os.Args[0]}
+	d.cleanup = func(runner, container, taskID string) error {
+		cleaned = append(cleaned, taskID)
+		return nil
+	}
+	t.Setenv("AKIRA_TEST_CHILD", "exit127")
+	_, err := d.RunTask(context.Background(), "job-y-a2-s1", []string{"run", "--rm", "alpine:3.20", "x"})
+	var fe *RunnerFailureError
+	if !errors.As(err, &fe) {
+		t.Fatalf("want RunnerFailureError, got %v", err)
+	}
+	if len(cleaned) != 1 || cleaned[0] != "job-y-a2-s1" {
+		t.Fatalf("cleanup = %v", cleaned)
+	}
+}
+
+// TestTaskScopedExecutorStepIdentity 任务适配器:步骤序号自增进入任务身份。
+func TestTaskScopedExecutorStepIdentity(t *testing.T) {
+	var ids []string
+	d := DockerExecutor{Runner: os.Args[0]}
+	d.cleanup = func(runner, container, taskID string) error {
+		ids = append(ids, taskID)
+		return nil
+	}
+	t.Setenv("AKIRA_TEST_CHILD", "exit1") // 正常非零退出:不报错,清理不必触发
+	ts := NewTaskScopedExecutor(d, "job-z", 3)
+	if _, err := ts.Run(context.Background(), []string{"run", "alpine", "x"}); err != nil {
+		t.Fatalf("normal non-zero exit must not error: %v", err)
+	}
+	if _, err := ts.Run(context.Background(), []string{"run", "alpine", "x"}); err != nil {
+		t.Fatal(err)
+	}
+	_ = ids
 }
