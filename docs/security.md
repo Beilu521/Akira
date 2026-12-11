@@ -56,7 +56,20 @@
 不调用 `os.Exit`、不解析 flags、不读取隐式环境变量;装配在 `internal/app`,
 入口在 `cmd/akira`。错误不静默吞掉:数据库不可写、迟到结果、锁冲突都显式报错。
 
-## 7. 已知边界(诚实清单)
+## 7. 阶段 7 增量安全边界
+
+- **K8s 采集器**:只调用 `kubectl --namespace <ns> get events/get pods`
+  (只读 get,`--request-timeout=10s`);需要命名空间级 events/pods 读权限;
+  不执行 apply/delete/exec 类操作;采集结果进入与文件日志相同的三闸门管线。
+- **审批记账**:审批只写入 approvals 台账(谁、何时、批准了报告的哪条动作),
+  不触发任何自动修复/容器执行;重复审批与越界动作显式拒绝。
+- **仪表盘/MCP**:REST 全部只读;唯一写接口是 `POST /api/approve`(仅记账);
+  MCP 平台工具(platform_status/platform_incident)同样只读,
+  不暴露 stop/approve —— 工具暴露讲最小权限。
+- **通知**:Lite 硬策略下通知只记账(`suppressed`);仅 Full + 显式 webhook_url
+  才外发,载荷只含事件 ID/任务 ID/报告摘要截断文本。
+
+## 8. 已知边界(诚实清单)
 
 - 至少一次执行 + owner/attempt 幂等写回;对外部 LLM 不承诺端到端 exactly-once。
 - 证据协议的 workflow/plan 引擎改版(每步声明 action_id)在 §7 优化路线中,当前

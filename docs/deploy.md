@@ -77,3 +77,28 @@ watch 日志文件存在 → 任务恢复完成。任一失败按逆序释放资
   新平台表不影响旧表读写。
 - **发布纪律**:Full 链路未完成真实 LLM/Docker 冒烟前,不标注为生产形态;
   mock 报告不得标记为 Full 产出。
+
+## 8. 阶段 7 增强(全部独立里程碑)
+
+- **HTTP 仪表盘**:`server.enabled=true`(仅 Full)后在 `server.addr` 同端口提供
+  单页仪表盘与只读 REST(`/api/incidents`、`/api/incident/{id}`、`/api/jobs`、
+  `/api/notifications`、`/api/approvals`),`/metrics` 同端口。
+  生产建议仅绑定 `127.0.0.1`。
+- **通知 jobs**:终态事件自动产生通知流水;`notifications.webhook_url` 配置后
+  Full 模式 POST 事件摘要;Lite/未配置只记账(`suppressed`),绝不外呼。
+- **审批修复**:`akira approve --incident <id> --action <n> --approver <name>`
+  为报告建议动作记账;`akira approvals` 查台账;仪表盘同入口。
+  **审批只记录授权,不自动执行任何修复动作。**
+- **K8s 采集**:`watch.k8s.enabled=true`(仅 Full,kubectl 需已配置 kubeconfig)。
+  资源与权限声明:命名空间级 `get events`/`get pods`(只读),轮询归一化进检测管线。
+  Lite 硬策略直接拒绝。
+- **embedding 混合检索**:`llm.embedding.enabled=true`(仅 Full+real 凭据)。
+  runbook 检索升级为"向量+TF-IDF"混合(alpha 可调);语料向量化在装配期完成,
+  失败即启动失败;查询期失败自动降级纯 TF-IDF,链路不死。
+- **MCP**:`akira mcp --data-dir data` 在原 MCP 服务器上追加只读工具
+  `platform_status`/`platform_incident`,供 MCP 客户端查询事件与报告。
+- **托盘(Windows)**:`akira tray --data-dir data` 常驻托盘展示实例状态与
+  事件计数气泡;退出托盘不影响平台实例。其他平台返回 ErrUnsupported。
+
+回滚:以上均为可选开关;关闭配置项即回到阶段 6 行为,数据库新表
+(notifications/approvals)保留不影响旧路径。

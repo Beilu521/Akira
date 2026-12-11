@@ -283,6 +283,16 @@ cp configs/platform.example.yaml configs/platform.yaml
 |------|------|
 | `akira diagnose --alert <file> --exec mock --llm mock` | 单条告警 → 沙箱取证 → JSON 报告(三模式:`--mode react\|workflow\|plan`) |
 | `akira start/stop/status` | 平台实例生命周期(实例锁 + 控制 token) |
+| `akira approve / approvals` | 报告建议动作的审批记账(只记账,不自动执行修复) |
+| `akira tray --data-dir data` | Windows 托盘:状态气泡 + 打开数据目录 |
+| `akira mcp --data-dir data` | MCP 只读工具 `platform_status` / `platform_incident` |
+
+### 阶段 7 增强(可选开关)
+
+Full 模式下:`server.enabled` 同端口提供**单页仪表盘 + 只读 REST + /metrics**;
+`notifications.webhook_url` 启用通知发送(Lite 只记账);`watch.k8s.enabled`
+接入只读 K8s 事件/Pod 采集(声明资源与权限);`llm.embedding.enabled` 把 runbook
+检索升级为向量+TF-IDF 混合(装配期失败直接报错,查询期失败自动降级)。
 
 ### 测试分层(平台链路)
 
