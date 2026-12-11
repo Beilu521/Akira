@@ -1,0 +1,3 @@
+2026-12-11 08:00:01 INFO  [api] request served path=/api/v1/items cost=12ms
+2026-12-11 08:00:02 INFO  [api] request served path=/api/v1/trade cost=18ms
+2026-12-11 08:00:05 INFO  [api] healthcheck ok

@@ -1,0 +1,3 @@
+2026-12-11 08:00:01 ERROR [k8s] pod oom-service-7d9f killed: OOMKilled
+2026-12-11 08:00:02 ERROR [app] runtime error: out of memory
+2026-12-11 08:00:05 INFO  [api] healthcheck ok

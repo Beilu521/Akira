@@ -134,7 +134,7 @@ const (
 	// DiagnosisMockSearchArgsPattern 是 react 循环 mock 的检索动作模板(占位符为 evidence_id)。
 	DiagnosisMockSearchArgsPattern = `{"action":"search_lines","evidence_id":%q,"pattern":"oom|no space|error|panic|expired|certificate","max_lines":20}`
 	// DiagnosisMockPlanActions 是 planner 分支的动作计划(target 由任务上下文解析)。
-	DiagnosisMockPlanActions = `{"steps":[{"name":"scan disk errors in evidence","action":"search_lines","target":"app.log","pattern":"oom|no space|error|panic|expired","max_lines":20},{"name":"inspect recent evidence tail","action":"tail_lines","target":"app.log","max_lines":5}]}`
+	DiagnosisMockPlanActions = `{"steps":[{"name":"scan disk errors in evidence","action":"search_lines","pattern":"oom|no space|error|panic|expired","max_lines":20},{"name":"inspect recent evidence tail","action":"tail_lines","max_lines":5}]}`
 	// DiagnosisMockLegacyReport 是旧格式报告(协议兼容测试夹具;mock 本体走草稿协议)。
 	DiagnosisMockLegacyReport = `{"summary":"legacy disk report","root_cause":"legacy","severity":"P2","evidence":["app.log:1 legacy"],"actions":["legacy"]}`
 )
@@ -148,6 +148,7 @@ var (
 	diagEvIDPattern = regexp.MustCompile(`ev-[0-9a-f]{16}`)
 	diagOOMLine     = regexp.MustCompile(`(?m)^(\d+):.*(OOMKilled|out of memory)`)
 	diagNoSpaceLine = regexp.MustCompile(`(?m)^(\d+):.*no space`)
+	diagCertLine    = regexp.MustCompile(`(?m)^(\d+):.*(x509|certificate|expired)`)
 )
 
 func diagExtractEvidenceID(text string) string {
@@ -168,16 +169,18 @@ func diagExtractLine(re *regexp.Regexp, text string) int64 {
 func diagPickReport(id, text string) string {
 	actionsDisk := []string{"清理 /data 过期缓存段或对数据盘扩容", "为 /data 增加 90% 水位告警"}
 	actionsOOM := []string{"限制进程内存或提高限额", "排查泄漏与并发峰值"}
-	line := int64(1)
+	actionsCert := []string{"轮换证书", "加证书到期监控"}
 	if m := diagNoSpaceLine.FindStringSubmatch(text); m != nil {
-		line = diagExtractLine(diagNoSpaceLine, text)
-		return diagDraftJSON(id, line, "磁盘空间告警:/data 分区写满导致写入失败",
+		return diagDraftJSON(id, diagExtractLine(diagNoSpaceLine, text), "磁盘空间告警:/data 分区写满导致写入失败",
 			"证据显示应用写入持续报 no space left on device,GC 驱逐未能缓解", "P2", actionsDisk)
 	}
 	if m := diagOOMLine.FindStringSubmatch(text); m != nil {
-		line = diagExtractLine(diagOOMLine, text)
-		return diagDraftJSON(id, line, "进程因内存超限被终止(OOM)",
+		return diagDraftJSON(id, diagExtractLine(diagOOMLine, text), "进程因内存超限被终止(OOM)",
 			"证据显示进程 OOMKilled/内存耗尽,与磁盘容量无关", "P1", actionsOOM)
+	}
+	if m := diagCertLine.FindStringSubmatch(text); m != nil {
+		return diagDraftJSON(id, diagExtractLine(diagCertLine, text), "证书过期/校验失败",
+			"证据显示 x509 证书已过期或校验失败,与内存和磁盘无关", "P1", actionsCert)
 	}
 	return diagDraftJSON(id, 0, "取证未命中目标症状,无法产出结论",
 		"取证输出中未出现已知症状关键词", "P3", []string{"人工复核证据范围"})
