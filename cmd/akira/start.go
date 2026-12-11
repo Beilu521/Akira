@@ -6,11 +6,13 @@ package main
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
 
 	"akira-reference/internal/app"
+	"akira-reference/internal/httpapi"
 
 	"github.com/spf13/cobra"
 )
@@ -53,7 +55,10 @@ func runStart(lite, fromStart bool) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	rt, err := app.StartRuntime(cfg, creds)
+	rt, err := app.StartRuntime(cfg, creds, app.WithAPIHandlerFactory(
+		func(cfg *app.Config, svc *app.PlatformService) http.Handler {
+			return httpapi.New(svc, cfg.Server.AuthToken)
+		}))
 	if err != nil {
 		return err
 	}

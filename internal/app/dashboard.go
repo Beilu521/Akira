@@ -10,18 +10,16 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-
-	"akira-reference/internal/diagnosis"
-	"akira-reference/internal/storage"
 )
 
-// Dashboard 是平台仪表盘的 HTTP 层。
+// Dashboard 是 stdlib 版仪表盘 HTTP 层(任务10:业务实现抽到 PlatformService,
+// 与 Gin 传输层共用同一服务实现与 URL 合同)。
 type Dashboard struct {
-	store *storage.SQLiteStore
+	svc *PlatformService
 }
 
-func NewDashboard(store *storage.SQLiteStore) *Dashboard {
-	return &Dashboard{store: store}
+func NewDashboard(svc *PlatformService) *Dashboard {
+	return &Dashboard{svc: svc}
 }
 
 // Register 注册全部 REST 路由。
@@ -68,12 +66,12 @@ func limitParam(r *http.Request, def, max int) int {
 }
 
 func (d *Dashboard) listIncidents(w http.ResponseWriter, r *http.Request) {
-	recent, err := d.store.RecentIncidents(limitParam(r, 50, 500))
+	counts, err := d.svc.IncidentCounts()
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	counts, err := d.store.CountIncidentsByStatus()
+	recent, err := d.svc.IncidentList(limitParam(r, 50, 500))
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -83,27 +81,16 @@ func (d *Dashboard) listIncidents(w http.ResponseWriter, r *http.Request) {
 
 // getIncident 事件详情:事件 + 最新报告 + 审批。
 func (d *Dashboard) getIncident(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	inc, err := d.store.GetIncident(id)
+	detail, err := d.svc.Incident(r.PathValue("id"))
 	if err != nil {
 		writeErr(w, 404, err.Error())
 		return
 	}
-	payload, err := d.store.LatestReportByIncident(id)
-	if err != nil {
-		writeErr(w, 500, err.Error())
-		return
-	}
-	approvals, err := d.store.ListApprovals(id, 50)
-	if err != nil {
-		writeErr(w, 500, err.Error())
-		return
-	}
-	writeJSON(w, map[string]any{"incident": inc, "report": json.RawMessage(orNull(payload)), "approvals": approvals})
+	writeJSON(w, detail)
 }
 
 func (d *Dashboard) listJobs(w http.ResponseWriter, r *http.Request) {
-	jobs, err := d.store.RecentJobs(limitParam(r, 50, 500))
+	jobs, err := d.svc.JobList(limitParam(r, 50, 500))
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -112,7 +99,7 @@ func (d *Dashboard) listJobs(w http.ResponseWriter, r *http.Request) {
 }
 
 func (d *Dashboard) listNotifications(w http.ResponseWriter, r *http.Request) {
-	notices, err := d.store.RecentNotifications(limitParam(r, 50, 500))
+	notices, err := d.svc.NotificationList(limitParam(r, 50, 500))
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -121,7 +108,7 @@ func (d *Dashboard) listNotifications(w http.ResponseWriter, r *http.Request) {
 }
 
 func (d *Dashboard) listApprovals(w http.ResponseWriter, r *http.Request) {
-	approvals, err := d.store.ListApprovals(r.URL.Query().Get("incident_id"), limitParam(r, 50, 500))
+	approvals, err := d.svc.ApprovalList(r.URL.Query().Get("incident_id"), limitParam(r, 50, 500))
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -132,6 +119,7 @@ func (d *Dashboard) listApprovals(w http.ResponseWriter, r *http.Request) {
 // approve POST /api/approve {"incident_id","action_index","approver","note"}
 // 校验:事件存在、动作存在于最新报告、未重复审批;仅记账,不执行修复。
 func (d *Dashboard) approve(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 	var req struct {
 		IncidentID  string `json:"incident_id"`
 		ActionIndex int64  `json:"action_index"`
@@ -142,53 +130,25 @@ func (d *Dashboard) approve(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "invalid JSON body: "+err.Error())
 		return
 	}
-	if req.IncidentID == "" || req.Approver == "" || req.ActionIndex < 0 {
-		writeErr(w, 400, "incident_id/action_index/approver required")
-		return
-	}
-	inc, err := d.store.GetIncident(req.IncidentID)
+	action, err := d.svc.Approve(req.IncidentID, req.ActionIndex, req.Approver, req.Note)
 	if err != nil {
-		writeErr(w, 404, err.Error())
+		code := 500
+		msg := err.Error()
+		switch {
+		case strings.Contains(msg, "required") || strings.Contains(msg, "out of range"):
+			code = 400
+		case strings.Contains(msg, "already approved") || strings.Contains(msg, "no report"):
+			code = 409
+		}
+		writeErr(w, code, msg)
 		return
 	}
-	payload, err := d.store.LatestReportByIncident(inc.ID)
-	if err != nil || payload == "" {
-		writeErr(w, 409, "incident has no report to approve")
-		return
-	}
-	var rep diagnosis.Report
-	if err := json.Unmarshal([]byte(payload), &rep); err != nil {
-		writeErr(w, 500, "report payload corrupted: "+err.Error())
-		return
-	}
-	if req.ActionIndex >= int64(len(rep.Actions)) {
-		writeErr(w, 400, fmt.Sprintf("action_index %d out of range (report has %d actions)", req.ActionIndex, len(rep.Actions)))
-		return
-	}
-	actionText := rep.Actions[req.ActionIndex]
-	granted, err := d.store.HasApproval(inc.ID, req.ActionIndex)
-	if err != nil {
-		writeErr(w, 500, err.Error())
-		return
-	}
-	if granted {
-		writeErr(w, 409, "action already approved")
-		return
-	}
-	if err := d.store.GrantApproval(inc.ID, req.ActionIndex, actionText, req.Approver, req.Note); err != nil {
-		writeErr(w, 500, err.Error())
-		return
-	}
-	writeJSON(w, map[string]any{"status": "granted", "incident_id": inc.ID,
-		"action_index": req.ActionIndex, "action": actionText})
+	writeJSON(w, map[string]any{"status": "granted", "incident_id": req.IncidentID,
+		"action_index": req.ActionIndex, "action": action})
 }
 
-func orNull(s string) string {
-	if strings.TrimSpace(s) == "" {
-		return "null"
-	}
-	return s
-}
+// DashboardHTML 导出内嵌单页(供 Gin 传输层的 "/" 路由使用)。
+func DashboardHTML() string { return dashboardHTML }
 
 const dashboardHTML = `<!doctype html>
 <html lang="zh"><head><meta charset="utf-8"><title>Akira 平台仪表盘</title>

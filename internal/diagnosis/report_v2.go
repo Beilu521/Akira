@@ -70,6 +70,40 @@ func ParseReportDraft(raw string) *ReportDraft {
 	return &d
 }
 
+// ParseReportLoose 解析报告(旧字符串 evidence 与新对象 evidence 都接受),
+// 供审批/仪表盘等服务读取报告动作清单。
+func ParseReportLoose(raw string) (Report, error) {
+	var shim struct {
+		Summary   string            `json:"summary"`
+		RootCause string            `json:"root_cause"`
+		Severity  string            `json:"severity"`
+		Evidence  []json.RawMessage `json:"evidence"`
+		Actions   []string          `json:"actions"`
+		RunbookID string            `json:"runbook_id"`
+	}
+	if err := json.Unmarshal([]byte(extractJSON(raw)), &shim); err != nil {
+		return Report{}, err
+	}
+	r := Report{Summary: shim.Summary, RootCause: shim.RootCause, Severity: shim.Severity,
+		Evidence: []string{}, Actions: shim.Actions, RunbookID: shim.RunbookID}
+	for _, e := range shim.Evidence {
+		var str string
+		if json.Unmarshal(e, &str) == nil {
+			r.Evidence = append(r.Evidence, str)
+			continue
+		}
+		var ev struct {
+			ID    string `json:"id"`
+			Start int64  `json:"start_line"`
+			End   int64  `json:"end_line"`
+		}
+		if json.Unmarshal(e, &ev) == nil {
+			r.Evidence = append(r.Evidence, fmt.Sprintf("%s:%d-%d", ev.ID, ev.Start, ev.End))
+		}
+	}
+	return r, nil
+}
+
 // ValidateDraftShape 结构校验:必填、枚举、长度、条数上限(引用存在性由 gate 校验)。
 func ValidateDraftShape(d ReportDraft) []string {
 	var issues []string

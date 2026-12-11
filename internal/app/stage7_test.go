@@ -134,7 +134,7 @@ func setupDashboard(t *testing.T) (*app.Dashboard, *storage.SQLiteStore, string)
 	if err := store.CompleteJob(job.ID, "owner-1", job.Attempt, 1, payload); err != nil {
 		t.Fatal(err)
 	}
-	return app.NewDashboard(store), store, payload
+	return app.NewDashboard(app.NewPlatformService(store)), store, payload
 }
 
 func TestDashboardIncidentsAndDetail(t *testing.T) {

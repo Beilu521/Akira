@@ -24,6 +24,14 @@ import (
 	"akira-reference/internal/watcher"
 )
 
+// RuntimeOption 定制运行时装配(任务10:HTTP 传输层由 cmd 注入,app 不依赖具体框架)。
+type RuntimeOption func(*Runtime)
+
+// WithAPIHandlerFactory 注入 API 传输层工厂(Gin 等);nil 时回退 stdlib 仪表盘。
+func WithAPIHandlerFactory(f func(cfg *Config, svc *PlatformService) http.Handler) RuntimeOption {
+	return func(r *Runtime) { r.apiFactory = f }
+}
+
 // Runtime 是一个运行中的平台实例。
 type Runtime struct {
 	cfg      *Config
@@ -42,6 +50,8 @@ type Runtime struct {
 	logf     func(format string, args ...any)
 	// metricsStop 关闭可选的 /metrics HTTP 端点(full + server.enabled;Lite 恒为 nil)
 	metricsStop func()
+	// apiFactory API 传输层工厂(任务10,cmd 注入);nil 回退 stdlib 仪表盘
+	apiFactory func(cfg *Config, svc *PlatformService) http.Handler
 }
 
 // SetLogf 注入过程日志;未设置时静默。
@@ -60,15 +70,18 @@ func (r *Runtime) log(format string, args ...any) {
 func (r *Runtime) LLMMode() string { return r.llmMode }
 
 // StartRuntime 按 §6.2 启动序列装配运行时;任一必需组件失败按逆序释放并返回错误。
-func StartRuntime(cfg *Config, creds Credentials) (*Runtime, error) {
-	// 配置验证(Lite 硬策略兜底:LoadConfig/EnforceLite 之外再压一遍)
+func StartRuntime(cfg *Config, creds Credentials, opts ...RuntimeOption) (*Runtime, error) {
+	// 不改调用方传入的 *Config(同数据目录二次启动会并发读同一 cfg,直接改写是数据竞争);
+	// 嵌套段均为值类型 struct,浅拷贝后改写 lite 兜底字段与调用方可见状态互不影响。
 	if cfg.Mode == "lite" {
-		cfg.LLM.Provider = "mock"
-		cfg.Executor.Type = "mock"
-		cfg.Server.Enabled = false
-		cfg.Notifications.WebhookURL = ""
-		cfg.Watch.K8s.Enabled = false
-		cfg.LLM.Embedding.Enabled = false
+		cp := *cfg
+		cp.LLM.Provider = "mock"
+		cp.Executor.Type = "mock"
+		cp.Server.Enabled = false
+		cp.Notifications.WebhookURL = ""
+		cp.Watch.K8s.Enabled = false
+		cp.LLM.Embedding.Enabled = false
+		cfg = &cp
 	}
 
 	dataDir := cfg.DataDir()
@@ -92,6 +105,9 @@ func StartRuntime(cfg *Config, creds Credentials) (*Runtime, error) {
 	}
 
 	rt := &Runtime{cfg: cfg, creds: creds, lock: lock, release: release}
+	for _, o := range opts {
+		o(rt)
+	}
 
 	dbPath := cfg.StoragePath()
 	store, err := storage.OpenPlatform(dbPath)
@@ -204,9 +220,17 @@ func StartRuntime(cfg *Config, creds Credentials) (*Runtime, error) {
 	if cfg.Server.Enabled {
 		mux := http.NewServeMux()
 		mux.Handle("/metrics", metrics.Handler())
-		dash := NewDashboard(store)
-		dash.Register(mux)
-		mux.HandleFunc("/", dash.Index)
+		// 任务10:API 传输层由 cmd 注入(Gin 等);未注入时回退 stdlib 仪表盘
+		svc := NewPlatformService(store)
+		var api http.Handler
+		if rt.apiFactory != nil {
+			api = rt.apiFactory(cfg, svc)
+		} else {
+			dash := NewDashboard(svc)
+			dash.Register(mux)
+			api = http.HandlerFunc(dash.Index)
+		}
+		mux.Handle("/", api)
 		ln, err := net.Listen("tcp", cfg.Server.Addr)
 		if err != nil {
 			_ = store.Close()

@@ -2,7 +2,6 @@ package diagnosis
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -148,36 +147,11 @@ type Report struct {
 }
 
 func parseReport(s string) Report {
-	// 兼容两种 evidence 形态(任务5):字符串数组(旧)与对象数组(草稿协议)
-	var shim struct {
-		Summary   string            `json:"summary"`
-		RootCause string            `json:"root_cause"`
-		Severity  string            `json:"severity"`
-		Evidence  []json.RawMessage `json:"evidence"`
-		Actions   []string          `json:"actions"`
-		RunbookID string            `json:"runbook_id"`
+	r, err := ParseReportLoose(s)
+	if err != nil {
+		return Report{Summary: oneLine(s), RootCause: "(未按 JSON Schema 输出,降级展示原文)"}
 	}
-	if err := json.Unmarshal([]byte(extractJSON(s)), &shim); err == nil {
-		r := Report{Summary: shim.Summary, RootCause: shim.RootCause, Severity: shim.Severity,
-			Evidence: []string{}, Actions: shim.Actions, RunbookID: shim.RunbookID}
-		for _, raw := range shim.Evidence {
-			var str string
-			if json.Unmarshal(raw, &str) == nil {
-				r.Evidence = append(r.Evidence, str)
-				continue
-			}
-			var ev struct {
-				ID    string `json:"id"`
-				Start int64  `json:"start_line"`
-				End   int64  `json:"end_line"`
-			}
-			if json.Unmarshal(raw, &ev) == nil {
-				r.Evidence = append(r.Evidence, fmt.Sprintf("%s:%d-%d", ev.ID, ev.Start, ev.End))
-			}
-		}
-		return r
-	}
-	return Report{Summary: oneLine(s), RootCause: "(未按 JSON Schema 输出,降级展示原文)"}
+	return r
 }
 
 // extractJSON 截取回复中的第一个 JSON 对象。
