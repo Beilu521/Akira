@@ -40,9 +40,14 @@ type Config struct {
 		MaxAttempts    *int `yaml:"max_attempts"`
 	} `yaml:"diagnosis"`
 	LLM struct {
-		Provider string `yaml:"provider"` // mock | real
-		Model    string `yaml:"model"`
-		BaseURL  string `yaml:"base_url"`
+		Provider  string `yaml:"provider"` // mock | real
+		Model     string `yaml:"model"`
+		BaseURL   string `yaml:"base_url"`
+		Embedding struct {
+			Enabled bool    `yaml:"enabled"`
+			Model   string  `yaml:"model"`
+			Alpha   float64 `yaml:"alpha"` // 向量分权重 0-1,默认 0.6
+		} `yaml:"embedding"`
 	} `yaml:"llm"`
 	Executor struct {
 		Type                  string `yaml:"type"` // mock | docker
@@ -251,6 +256,16 @@ func validateConfig(cfg *Config) error {
 	if cfg.Server.Enabled && cfg.Server.Addr == "" {
 		return fmt.Errorf("server.enabled=true 时必须提供 server.addr")
 	}
+	if cfg.LLM.Embedding.Enabled {
+		switch {
+		case cfg.LLM.Provider != "real":
+			return fmt.Errorf("llm.embedding.enabled 需要真实模型链路(llm.provider=real)")
+		case cfg.LLM.Embedding.Model == "":
+			return fmt.Errorf("llm.embedding.enabled 时必须提供 embedding 模型名")
+		case cfg.LLM.Embedding.Alpha < 0 || cfg.LLM.Embedding.Alpha > 1:
+			return fmt.Errorf("llm.embedding.alpha 必须在 0-1 之间, got %v", cfg.LLM.Embedding.Alpha)
+		}
+	}
 	if err := validateRules(cfg.Rules); err != nil {
 		return err
 	}
@@ -296,6 +311,9 @@ func (c *Config) EnforceLite() error {
 	}
 	if c.Watch.K8s.Enabled {
 		return fmt.Errorf("lite 硬策略禁止 K8s 采集(watch.k8s.enabled=true);kubectl 会访问集群网络")
+	}
+	if c.LLM.Embedding.Enabled {
+		return fmt.Errorf("lite 硬策略禁止 embedding 检索(llm.embedding.enabled=true);embedding 会外呼 API")
 	}
 	c.LLM.Provider = "mock"
 	c.Executor.Type = "mock"

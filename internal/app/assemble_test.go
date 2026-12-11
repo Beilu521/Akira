@@ -87,6 +87,30 @@ func TestAssembleMissingEvidenceDir(t *testing.T) {
 }
 
 // TestAssembleDefaults 缺省参数有确定回填:步数 8、阈值 0.2。
+// TestAssembleEmbeddingRequiresCredentials embedding 开启但无凭据:装配期直接报错。
+func TestAssembleEmbeddingRequiresCredentials(t *testing.T) {
+	_, _, err := app.Assemble(app.AssembleOptions{
+		LLMMode: "mock", ExecMode: "mock", EvidenceDir: validEvidence(t),
+		EmbeddingEnabled: true, EmbeddingModel: "text-embedding-x",
+	})
+	if err == nil || !strings.Contains(err.Error(), "embedding enabled requires") {
+		t.Fatalf("embedding without creds must fail, got %v", err)
+	}
+}
+
+func TestAssembleEmbeddingUnreachableEndpoint(t *testing.T) {
+	// 语料向量化发生在装配期:端点不可达 → 装配直接失败,不在运行期静默降级
+	_, _, err := app.Assemble(app.AssembleOptions{
+		LLMMode: "mock", ExecMode: "mock", EvidenceDir: validEvidence(t),
+		LLMBaseURL: "http://127.0.0.1:1", LLMAPIKey: "k",
+		EmbeddingEnabled: true, EmbeddingModel: "m",
+	})
+	if err == nil || !strings.Contains(err.Error(), "装配 embedding 检索器失败") {
+		t.Fatalf("unreachable embedding endpoint must fail assembly, got %v", err)
+	}
+}
+
+// TestAssembleDefaults 缺省参数有确定回填:步数 8、阈值 0.2。
 func TestAssembleDefaults(t *testing.T) {
 	eng, _, err := app.Assemble(app.AssembleOptions{LLMMode: "mock", ExecMode: "mock", EvidenceDir: validEvidence(t)})
 	if err != nil {

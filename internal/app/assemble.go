@@ -33,6 +33,10 @@ type AssembleOptions struct {
 	EvidenceDir string
 	MatchScore  float64
 	MaxSteps    int
+	// Embedding 开启后 runbook 检索升级为"向量+TF-IDF"混合(仅 real 凭据可用)
+	EmbeddingEnabled bool
+	EmbeddingModel   string
+	EmbeddingAlpha   float64
 }
 
 // Assemble 显式装配全部依赖并返回引擎与实际生效的 LLM 模式描述。
@@ -103,10 +107,29 @@ func Assemble(o AssembleOptions) (*diagnosis.Engine, string, error) {
 	tb.Register(executor.NewSandboxExecTool(ex, image, absEvidence))
 	rbs := runbook.Defaults()
 
+	// 检索器:默认 TF-IDF;开启 embedding 且凭据齐备时升级混合检索(装配期失败直接报错)
+	var retriever diagnosis.Retriever = runbook.NewInProcessRetriever(rbs)
+	if o.EmbeddingEnabled {
+		if o.LLMAPIKey == "" || o.LLMBaseURL == "" {
+			return nil, "", errors.New("embedding enabled requires LLMBaseURL and LLMAPIKey")
+		}
+		alpha := o.EmbeddingAlpha
+		if alpha <= 0 {
+			alpha = 0.6
+		}
+		er, err := runbook.NewEmbeddingRetriever(rbs, llm.NewEmbeddingClient(llm.EmbeddingConfig{
+			BaseURL: o.LLMBaseURL, APIKey: o.LLMAPIKey, Model: o.EmbeddingModel,
+		}), runbook.EmbeddingOptions{Alpha: alpha})
+		if err != nil {
+			return nil, "", fmt.Errorf("装配 embedding 检索器失败: %w", err)
+		}
+		retriever = er
+	}
+
 	return &diagnosis.Engine{
 		LLM:        client,
 		Toolbox:    tb,
-		Retriever:  runbook.NewInProcessRetriever(rbs),
+		Retriever:  retriever,
 		MaxSteps:   maxSteps,
 		MatchScore: matchScore,
 	}, mode, nil

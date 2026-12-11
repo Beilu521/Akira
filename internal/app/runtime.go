@@ -122,6 +122,10 @@ func StartRuntime(cfg *Config, creds Credentials) (*Runtime, error) {
 		EvidenceDir: evidenceDir,
 		MatchScore:  0.2,
 		MaxSteps:    8,
+
+		EmbeddingEnabled: cfg.Mode == "full" && cfg.LLM.Embedding.Enabled,
+		EmbeddingModel:   cfg.LLM.Embedding.Model,
+		EmbeddingAlpha:   cfg.LLM.Embedding.Alpha,
 	})
 	if err != nil {
 		_ = store.Close()
