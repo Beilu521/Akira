@@ -282,6 +282,14 @@ func (s *Scheduler) execute(ctx context.Context, job *model.Job) {
 		return
 	}
 	payload, _ := json.Marshal(res.Report)
+	// 任务9:反思台账 —— 评估-反思-下一轮使用的可追溯记录(写失败仅记录,不影响诊断结果)
+	if res.Reflection != nil {
+		if err := s.store.SaveReflection(job.ID, job.Attempt, job.SnapshotID, 1,
+			res.Reflection.FailureKind, res.Reflection.MissingEvidence,
+			res.Reflection.NextChecks, res.Reflection.AvoidActions, res.ReflectionUsed); err != nil {
+			s.log("[scheduler] job %s 反思记录写库失败: %v", job.ID, err)
+		}
+	}
 	// 任务5:草稿协议 → 在本任务快照上校验并生成 schema_version=2 报告;
 	// 伪造/越界/空引用 → needs_review(保留有界原文),绝不伪装成功
 	if res.Draft != nil && s.evidence != nil {

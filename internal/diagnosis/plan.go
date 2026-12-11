@@ -60,10 +60,18 @@ type planStepResult struct {
 	err     string
 }
 
-// runPlan 实现 Plan-Execute-Replan:一次 LLM 调用生成白名单动作计划,顺序执行,
-// 全部失败时携带失败上下文重规划一次,最后合成报告。
+// runPlan 实现 Plan-Execute-Replan + 反思增强(任务9):
+// 一次 LLM 调用生成白名单动作计划 → 顺序执行 → 确定性评估:
+//   - 事实足够(有非空输出)→ 直接合成;
+//   - 证据不足/全部失败 → 生成结构化 Reflection,下一轮规划必须读取反思,
+//     再执行一次、再校验(默认最多一轮,预算共用,不绕过);
+//   - 不可补充/预算耗尽 → 明确错误,交调度层 needs_review/失败。
 func (e *Engine) runPlan(ctx context.Context, alert Alert) (Result, *Metrics, error) {
 	m := &Metrics{}
+	budget := e.Budget.withDefaults()
+	if exceeded := budget.exceeded(m.LLMCalls.Load(), m.ToolCalls.Load()); exceeded != "" {
+		return Result{}, m, fmt.Errorf("反思中止:%s", exceeded)
+	}
 	hint := e.planHint(alert.Title)
 
 	p, pm, err := e.planSteps(ctx, alert, hint, "")
@@ -76,15 +84,26 @@ func (e *Engine) runPlan(ctx context.Context, alert Alert) (Result, *Metrics, er
 		return Result{}, m, err
 	}
 
-	if allFailed(results) {
-		p2, pm2, err := e.planSteps(ctx, alert, hint, renderFailures(results))
-		m.add(pm2)
-		if err != nil {
-			return Result{}, m, err
+	var reflection *Reflection
+	used := false
+	for round := 0; round < MaxReflectionRounds; round++ {
+		refl := AssessRound(results)
+		if refl == nil {
+			break // 事实已足够,不额外反思
 		}
-		more, err := e.executePlan(ctx, p2, m)
-		if err != nil {
-			return Result{}, m, err
+		if exceeded := budget.exceeded(m.LLMCalls.Load(), m.ToolCalls.Load()); exceeded != "" {
+			return Result{}, m, fmt.Errorf("反思中止:%s", exceeded)
+		}
+		reflection = refl
+		p2, pm2, err2 := e.planSteps(ctx, alert, hint, refl.PromptBlock())
+		m.add(pm2)
+		if err2 != nil {
+			return Result{}, m, err2
+		}
+		used = true
+		more, err2 := e.executePlan(ctx, p2, m)
+		if err2 != nil {
+			return Result{}, m, err2
 		}
 		results = append(results, more...)
 	}
@@ -93,7 +112,8 @@ func (e *Engine) runPlan(ctx context.Context, alert Alert) (Result, *Metrics, er
 	if err != nil {
 		return Result{}, m, err
 	}
-	return Result{Mode: "plan", Report: rep, Draft: draft, RawReply: raw}, m, nil
+	return Result{Mode: "plan", Report: rep, Draft: draft, RawReply: raw,
+		Reflection: reflection, ReflectionUsed: used}, m, nil
 }
 
 // planHint 返回最相关知识条目的指引;检索即使无可用 workflow,
@@ -111,6 +131,10 @@ func (e *Engine) planHint(query string) string {
 func (e *Engine) planSteps(ctx context.Context, alert Alert, hint, priorFailure string) (plan, *Metrics, error) {
 	m := &Metrics{}
 	m.LLMCalls.Add(1)
+	// 任务9:预算检查(所有模式共用)
+	if exceeded := e.Budget.withDefaults().exceeded(m.LLMCalls.Load(), m.ToolCalls.Load()); exceeded != "" {
+		return plan{}, m, fmt.Errorf("预算中止:%s", exceeded)
+	}
 
 	var b strings.Builder
 	b.WriteString(e.systemPrefix(planSystemPrompt()))
@@ -155,6 +179,10 @@ func (e *Engine) executePlan(ctx context.Context, p plan, m *Metrics) ([]planSte
 	if !ok {
 		return nil, fmt.Errorf("tool %q not registered", evidenceToolName)
 	}
+	// 任务9:工具预算检查
+	if exceeded := e.Budget.withDefaults().exceeded(m.LLMCalls.Load(), m.ToolCalls.Load()); exceeded != "" {
+		return nil, fmt.Errorf("预算中止:%s", exceeded)
+	}
 	var out []planStepResult
 	for _, s := range p.Steps {
 		m.Steps.Add(1)
@@ -182,6 +210,9 @@ func (e *Engine) executePlan(ctx context.Context, p plan, m *Metrics) ([]planSte
 // synthesizePlan 汇总全部步骤结果,一次调用合成报告;返回草稿协议与有界原文(任务5)。
 func (e *Engine) synthesizePlan(ctx context.Context, alert Alert, results []planStepResult, hint string, m *Metrics) (Report, *ReportDraft, string, error) {
 	m.LLMCalls.Add(1)
+	if exceeded := e.Budget.withDefaults().exceeded(m.LLMCalls.Load(), m.ToolCalls.Load()); exceeded != "" {
+		return Report{}, nil, "", fmt.Errorf("预算中止:%s", exceeded)
+	}
 	var b strings.Builder
 	b.WriteString(e.systemPrefix(synthesisPrompt()))
 	b.WriteString("\n\n" + alert.prompt())

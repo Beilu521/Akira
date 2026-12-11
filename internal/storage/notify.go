@@ -4,6 +4,7 @@ package storage
 // 审批只记账,不自动执行任何修复动作。
 
 import (
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -107,7 +108,53 @@ func (s *SQLiteStore) FinishNotification(id int64, status, errMsg string) error 
 	return nil
 }
 
-// GrantApproval 记录审批;同事件同动作唯一,重复审批报错(幂等拒绝,不静默)。
+// SaveReflection 记录一条反思台账(任务9):谁、第几轮、反思内容、是否被下一轮使用。
+// 列表字段以 JSON 数组存储;跨任务复用必须人工确认,不在本接口内自动发生。
+func (s *SQLiteStore) SaveReflection(jobID string, attempt int64, snapshotID string, round int,
+	failureKind string, missingEvidence, nextChecks, avoidActions []string, usedByNext bool) error {
+	mj := func(v []string) string {
+		b, _ := json.Marshal(v)
+		return string(b)
+	}
+	used := 0
+	if usedByNext {
+		used = 1
+	}
+	_, err := s.db.Exec(`INSERT INTO reflections
+		(job_id, attempt_no, snapshot_id, round, failure_kind, missing_evidence, next_checks, avoid_actions, used_by_next, created_ms)
+		VALUES (?,?,?,?,?,?,?,?,?,?)`,
+		jobID, attempt, snapshotID, round, failureKind,
+		mj(missingEvidence), mj(nextChecks), mj(avoidActions), used, model.UnixMS(time.Now()))
+	if err != nil {
+		return fmt.Errorf("写反思记录失败: %w", err)
+	}
+	return nil
+}
+
+// ListReflections 查询任务的反思台账(按时间倒序)。
+func (s *SQLiteStore) ListReflections(jobID string, limit int) ([]map[string]any, error) {
+	rows, err := s.db.Query(`SELECT job_id, attempt_no, snapshot_id, round, failure_kind,
+		missing_evidence, next_checks, avoid_actions, used_by_next, created_ms
+		FROM reflections WHERE job_id = ? ORDER BY created_ms DESC, id DESC LIMIT ?`, jobID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("查反思记录失败: %w", err)
+	}
+	defer rows.Close()
+	var out []map[string]any
+	for rows.Next() {
+		var jobID, snap, kind, missing, next, avoid string
+		var attempt, round, used, created int64
+		if err := rows.Scan(&jobID, &attempt, &snap, &round, &kind, &missing, &next, &avoid, &used, &created); err != nil {
+			return nil, fmt.Errorf("读反思行失败: %w", err)
+		}
+		out = append(out, map[string]any{
+			"job_id": jobID, "attempt": attempt, "snapshot_id": snap, "round": round,
+			"failure_kind": kind, "missing_evidence": missing, "next_checks": next,
+			"avoid_actions": avoid, "used_by_next": used == 1, "created_ms": created,
+		})
+	}
+	return out, rows.Err()
+}
 func (s *SQLiteStore) GrantApproval(incidentID string, actionIndex int64, actionText, approver, note string) error {
 	_, err := s.db.Exec(`INSERT INTO approvals
 		(incident_id, action_index, action_text, approver, note, status, created_ms)

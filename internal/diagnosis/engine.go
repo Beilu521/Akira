@@ -51,6 +51,9 @@ type Result struct {
 	Report    Report
 	Draft     *ReportDraft
 	RawReply  string
+	// Reflection 反思记录(任务9):nil = 未触发;Used = 下一轮规划确实读取了该内容
+	Reflection     *Reflection
+	ReflectionUsed bool
 }
 
 // Engine 组装诊断策略:LLM 与沙箱工具注入,模式只决定"谁决定取证步骤"。
@@ -69,6 +72,8 @@ type Engine struct {
 	ContextNote string
 	// ResolveEvidence 解析步骤目标名 → 本任务 evidence_id;nil = 无任务级证据上下文。
 	ResolveEvidence func(target string) (string, error)
+	// Budget 单次诊断调用预算(任务9):所有模式共用,重规划不能绕过。
+	Budget Budget
 }
 
 func (e *Engine) logf(format string, args ...any) {

@@ -108,6 +108,26 @@ var migrations = []migration{
 			`CREATE INDEX IF NOT EXISTS idx_jobs_snapshot ON diagnosis_jobs(snapshot_id)`,
 		},
 	},
+	{
+		version: 4,
+		stmts: []string{
+			// 反思记录(任务9):评估-反思-下一轮使用的可追溯台账
+			`CREATE TABLE IF NOT EXISTS reflections (
+				id              INTEGER PRIMARY KEY AUTOINCREMENT,
+				job_id          TEXT NOT NULL,
+				attempt_no      INTEGER NOT NULL,
+				snapshot_id     TEXT NOT NULL DEFAULT '',
+				round           INTEGER NOT NULL DEFAULT 1,
+				failure_kind    TEXT NOT NULL DEFAULT '',
+				missing_evidence TEXT NOT NULL DEFAULT '',
+				next_checks     TEXT NOT NULL DEFAULT '',
+				avoid_actions   TEXT NOT NULL DEFAULT '',
+				used_by_next    INTEGER NOT NULL DEFAULT 0,
+				created_ms      INTEGER NOT NULL
+			)`,
+			`CREATE INDEX IF NOT EXISTS idx_reflections_job ON reflections(job_id, attempt_no)`,
+		},
+	},
 }
 
 // applyMigrations 幂等应用全部未执行迁移;每个版本一个事务。
