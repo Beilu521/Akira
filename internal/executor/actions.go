@@ -8,6 +8,7 @@ package executor
 import (
 	"context"
 	"fmt"
+	"time"
 )
 
 // EvidenceToolName 是注册进诊断工具箱的工具名。
@@ -27,11 +28,17 @@ type EvidenceActionsTool struct {
 	root     string // 快照集目录(list_evidence 展示用)
 	image    string // Full 模式容器镜像;空表示原生执行
 	maxOut   int
+	// commandTimeout 单步动作时限(任务7:配置 executor.command_timeout_seconds 真正生效);
+	// 取剩余任务时间与该上限中的较小值。0 = 不额外限时。
+	commandTimeout time.Duration
 }
 
 func NewEvidenceActionsTool(ex Executor, resolver EvidenceResolver, root, image string) *EvidenceActionsTool {
 	return &EvidenceActionsTool{ex: ex, resolver: resolver, root: root, image: image, maxOut: 4000}
 }
+
+// SetCommandTimeout 设置单步动作时限(任务7)。
+func (t *EvidenceActionsTool) SetCommandTimeout(d time.Duration) { t.commandTimeout = d }
 
 func (t *EvidenceActionsTool) Name() string { return EvidenceToolName }
 
@@ -93,7 +100,14 @@ func (t *EvidenceActionsTool) Execute(ctx context.Context, args string) (string,
 			argv = DockerActionArgs(t.image, t.root, cpus, argv)
 		}
 	}
-	out, err := t.ex.Run(ctx, argv)
+	actCtx := ctx
+	if t.commandTimeout > 0 {
+		// 单步 deadline:配置上限与本动作剩余上下文时间取较小值(context 级联保证)
+		var cancel context.CancelFunc
+		actCtx, cancel = context.WithTimeout(ctx, t.commandTimeout)
+		defer cancel()
+	}
+	out, err := t.ex.Run(actCtx, argv)
 	if err != nil {
 		return "", fmt.Errorf("evidence action failed: %v", err)
 	}

@@ -297,30 +297,20 @@ func contains(xs []string, want string) bool {
 	return false
 }
 
-// TestEnforceLiteRejectsNewNetworkChannels Lite 硬策略覆盖新通道。
+// TestEnforceLiteRejectsNewNetworkChannels Lite 硬策略覆盖新通道(配置加载即拒绝)。
 func TestEnforceLiteRejectsNewNetworkChannels(t *testing.T) {
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "platform.yaml")
-	base := "mode: lite\nstorage:\n  path: data/akira.db\nwatch:\n  paths: [app.log]\n"
-	for _, extra := range []string{
-		"webhook",
-		"k8s",
-	} {
-		var cfgText string
-		if extra == "webhook" {
-			cfgText = base + "\nnotifications:\n  enabled: true\n  webhook_url: http://example.invalid/hook\n"
-		} else {
-			cfgText = "mode: lite\nstorage:\n  path: data/akira.db\nwatch:\n  paths: [app.log]\n  k8s:\n    enabled: true\n"
-		}
+	cases := []string{
+		"mode: lite\nstorage:\n  path: data/akira.db\nwatch:\n  paths: [app.log]\nnotifications:\n  enabled: true\n  webhook_url: http://example.invalid/hook\n",
+		"mode: lite\nstorage:\n  path: data/akira.db\nwatch:\n  paths: [app.log]\n  k8s:\n    enabled: true\n",
+	}
+	for _, cfgText := range cases {
 		if err := os.WriteFile(cfgPath, []byte(cfgText), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		cfg, err := app.LoadConfig(cfgPath)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := cfg.EnforceLite(); err == nil {
-			t.Fatalf("lite must reject %q", extra)
+		if _, err := app.LoadConfig(cfgPath); err == nil {
+			t.Fatalf("lite config must be rejected: %s", cfgText)
 		}
 	}
 }

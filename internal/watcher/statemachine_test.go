@@ -92,15 +92,12 @@ func TestWatcherStateMachine(t *testing.T) {
 		t.Fatalf("阶段5 轮转后应读新文件,实际 %q", got[0])
 	}
 
-	// 阶段6:巨型行 —— 2MB 单行超过单轮 1MB 读上限,必须跨多轮拼接后完整吐出
+	// 阶段6:巨型行(任务7 语义变更)—— 超过单行上限不再无限累积,交付可观察的截断标记
 	big := "BIG:" + strings.Repeat("x", 2*1024*1024) + "\n"
 	appendFile(t, path, big)
 	got := readN(t, ch, 1, 10*time.Second)
-	if len(got[0]) != len(big)-1 {
-		t.Fatalf("巨型行应完整交付: want %d 字节, got %d", len(big)-1, len(got[0]))
-	}
-	if !strings.HasPrefix(got[0], "BIG:") || !strings.HasSuffix(got[0], "xxx") {
-		t.Fatal("巨型行内容被截断或污染")
+	if !strings.Contains(got[0], "[line truncated:") {
+		t.Fatalf("巨型行应交付截断标记,实际 %q", got[0])
 	}
 
 	// 阶段7:二进制脏数据 —— 含 \n 的二进制照样按行切,不 panic 不丢行数
@@ -130,7 +127,7 @@ func BenchmarkSplitLines(b *testing.B) {
 	data := strings.Repeat("2026-10-23 10:00:00 INFO request handled in 12ms\n", 20) // ~1KB
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
-		lines, _ := splitLines(pending, data)
+		lines, _ := splitLines(pending, data, DefaultMaxLineBytes)
 		if len(lines) != 20 {
 			b.Fatalf("应切出 20 行,实际 %d", len(lines))
 		}

@@ -277,6 +277,27 @@ func validateConfig(cfg *Config) error {
 	if err := validateRules(cfg.Rules); err != nil {
 		return err
 	}
+	// 任务7:配置声明 Lite 同样受离线约束 —— 网络选项与 lite 模式互斥
+	if cfg.Mode == "lite" {
+		if cfg.LLM.Provider == "real" {
+			return fmt.Errorf("mode=lite 禁止 llm.provider=real")
+		}
+		if cfg.Executor.Type == "docker" {
+			return fmt.Errorf("mode=lite 禁止 executor.type=docker")
+		}
+		if cfg.Server.Enabled {
+			return fmt.Errorf("mode=lite 禁止 server.enabled")
+		}
+		if cfg.Notifications.WebhookURL != "" {
+			return fmt.Errorf("mode=lite 禁止 notifications.webhook_url")
+		}
+		if cfg.Watch.K8s.Enabled {
+			return fmt.Errorf("mode=lite 禁止 watch.k8s.enabled")
+		}
+		if cfg.LLM.Embedding.Enabled {
+			return fmt.Errorf("mode=lite 禁止 llm.embedding.enabled")
+		}
+	}
 	return nil
 }
 

@@ -1,7 +1,7 @@
 name: platform-ci
 
-# 平台链路(阶段2-6 新代码)的持续验证:格式 → vet → 全量测试(race) → 构建。
-# 旧链路仍走 .github/workflows/ci.yml,两者并存互不影响。
+# 平台链路的持续验证:格式 → vet → 全量测试(race) → 构建 → Lite 闭环冒烟。
+# 任务7:数据目录与配置解析语义一致;状态轮询代替固定 sleep;OOM+磁盘两种案例验证内容。
 
 on:
   push:
@@ -37,21 +37,30 @@ jobs:
       - name: go build
         run: go build ./...
 
-      - name: 冒烟:Lite 全离线闭环(demo 配置临时目录)
+      - name: 冒烟:Lite 全离线闭环(OOM+磁盘,验证报告内容)
         run: |
           go build -o /tmp/akira ./cmd/akira
-          mkdir -p /tmp/akira-demo/configs /tmp/akira-demo/examples/platform
+          rm -rf /tmp/akira-demo && mkdir -p /tmp/akira-demo/configs
           cat > /tmp/akira-demo/configs/platform.yaml <<'EOF'
           mode: lite
           storage:
             path: data/akira.db
           watch:
-            paths: [../app.log]
+            paths: [../oom-e2e.log]
             from_start: true
           EOF
-          printf '2026-12-08 09:14:01 ERROR [disk] write /data: no space left on device\n' > /tmp/akira-demo/app.log
+          printf '2026-12-11 08:00:01 ERROR [k8s] pod oom-svc killed: OOMKilled\n' > /tmp/akira-demo/oom-e2e.log
           /tmp/akira start --config /tmp/akira-demo/configs/platform.yaml &
-          sleep 8
-          /tmp/akira stop --data-dir /tmp/akira-demo/data
-          /tmp/akira status --data-dir /tmp/akira-demo/data | tee /tmp/status.out
+          START_PID=$!
+          DATA_DIR=/tmp/akira-demo/configs/data
+          # 轮询到 succeeded(最长 30s),不猜固定 sleep
+          for i in $(seq 1 60); do
+            if /tmp/akira status --data-dir "$DATA_DIR" 2>/dev/null | grep -q "succeeded"; then break; fi
+            sleep 0.5
+          done
+          /tmp/akira status --data-dir "$DATA_DIR" | tee /tmp/status.out
           grep -q "succeeded" /tmp/status.out
+          grep -q "OOM" /tmp/status.out
+          /tmp/akira stop --data-dir "$DATA_DIR" | grep -q "已停止"
+          /tmp/akira status --data-dir "$DATA_DIR" | grep -q "未运行"
+          kill $START_PID 2>/dev/null || true

@@ -66,6 +66,9 @@ func StartRuntime(cfg *Config, creds Credentials) (*Runtime, error) {
 		cfg.LLM.Provider = "mock"
 		cfg.Executor.Type = "mock"
 		cfg.Server.Enabled = false
+		cfg.Notifications.WebhookURL = ""
+		cfg.Watch.K8s.Enabled = false
+		cfg.LLM.Embedding.Enabled = false
 	}
 
 	dataDir := cfg.DataDir()
@@ -175,6 +178,7 @@ func StartRuntime(cfg *Config, creds Credentials) (*Runtime, error) {
 		Executor:        jobExec,
 		Docker:          dockerExec,
 		Image:           cfg.Executor.Image,
+		StepTimeout:     time.Duration(cfg.Executor.CommandTimeoutSeconds) * time.Second,
 	})
 
 	// 孤立快照回收(任务2):未被任何任务引用且超过保留期的快照目录
@@ -187,7 +191,10 @@ func StartRuntime(cfg *Config, creds Credentials) (*Runtime, error) {
 	lock.DbPath = dbPath
 	rt.recent = map[string][]string{}
 	// 通知发送器:Lite 无 webhook 渠道 → 只记账(suppressed);Full + webhook 才外发
-	notifier := NewNotifier(store, NotifierConfig{WebhookURL: cfg.Notifications.WebhookURL})
+	notifier := NewNotifier(store, NotifierConfig{
+		WebhookURL: webhookURLIfEnabled(cfg),
+		Timeout:    time.Duration(cfg.Notifications.TimeoutSeconds) * time.Second,
+	})
 	notifier.SetLogf(rt.logfOf())
 	rt.notifier = notifier
 	rt.sched.SetNotifier(notifier)
@@ -218,6 +225,14 @@ func StartRuntime(cfg *Config, creds Credentials) (*Runtime, error) {
 	rt.log("[runtime] ready mode=%s llm=%s executor=%s data=%s rules=%d watch=%d",
 		cfg.Mode, actualMode, cfg.Executor.Type, dbPath, len(rules), len(cfg.Watch.Paths))
 	return rt, nil
+}
+
+// webhookURLIfEnabled 任务7:通知外发需要 enabled 与 webhook_url 同时成立。
+func webhookURLIfEnabled(cfg *Config) string {
+	if cfg.Notifications.Enabled {
+		return cfg.Notifications.WebhookURL
+	}
+	return ""
 }
 
 // logfOf 延迟取 logf(StartRuntime 阶段 SetLogf 尚未调用)。
@@ -254,7 +269,7 @@ func (r *Runtime) Run(ctx context.Context) error {
 		tailers.Add(1)
 		go func() {
 			defer tailers.Done()
-			w := watcher.New(path, time.Duration(r.cfg.Watch.PollIntervalMS)*time.Millisecond)
+			w := watcher.NewWithOptions(path, time.Duration(r.cfg.Watch.PollIntervalMS)*time.Millisecond, int64(r.cfg.Watch.MaxLineBytes))
 			ch, err := w.Tail(wctx, r.cfg.Watch.FromStart)
 			if err != nil {
 				select {

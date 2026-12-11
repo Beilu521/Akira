@@ -19,7 +19,7 @@ func FuzzSplitLines(f *testing.F) {
 	f.Add("\xff\xfe binary", "\x00\x01\nx\n")                        // 二进制脏数据
 	f.Add(strings.Repeat("x", 4096), strings.Repeat("y", 4096)+"\n") // 巨型行碎片
 	f.Fuzz(func(t *testing.T, pending, data string) {
-		lines, newPending := splitLines(pending, data)
+		lines, newPending := splitLines(pending, data, DefaultMaxLineBytes)
 
 		// 不变量 1:重组还原 —— 行+\n 依次拼接,再接缓冲,必须与"CRLF 归一化后的输入"逐字节相等
 		// (\r 的存在只有一个使命:被行尾剥离;归一化 \r\n→\n 后必须完全可复原)

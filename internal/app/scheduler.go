@@ -38,6 +38,7 @@ type SchedulerConfig struct {
 	Executor        executor.Executor
 	Docker          *executor.DockerExecutor // Full:任务级容器执行(任务4)
 	Image           string                   // Full 模式容器镜像;Lite 忽略
+	StepTimeout     time.Duration            // 单步动作时限(任务7)
 }
 
 // Scheduler 依赖注入的调度器。
@@ -60,6 +61,8 @@ type Scheduler struct {
 	// docker 非 nil 时按任务包装 TaskScopedExecutor(任务4:容器身份/清理)
 	docker *executor.DockerExecutor
 	image  string
+	// stepTimeout 单步动作时限(任务7:executor.command_timeout_seconds 传递)
+	stepTimeout time.Duration
 }
 
 // NewScheduler 构造调度器;owner 标识本实例(租约与取消都按 owner 隔离)。
@@ -102,6 +105,7 @@ func NewScheduler(store *storage.SQLiteStore, eng *diagnosis.Engine, cfg Schedul
 	s.executor = cfg.Executor
 	s.docker = cfg.Docker
 	s.image = cfg.Image
+	s.stepTimeout = cfg.StepTimeout
 	return s
 }
 
@@ -147,14 +151,21 @@ func (s *Scheduler) Run(ctx context.Context) error {
 	sweep := time.NewTicker(s.cfg.SweepInterval)
 	defer sweep.Stop()
 	sweepC := make(chan struct{})
+	sweepDone := make(chan struct{})
 	go func() {
-		for range sweep.C {
-			if _, err := s.store.RecoverExpiredLeases(time.Now()); err != nil {
-				s.log("[scheduler] 租约恢复失败: %v", err)
-			}
+		defer close(sweepDone)
+		for {
 			select {
-			case sweepC <- struct{}{}:
-			default:
+			case <-ctx.Done():
+				return // 任务7:补扫器必须随 ctx 退出,不遗留阻塞协程
+			case <-sweep.C:
+				if _, err := s.store.RecoverExpiredLeases(time.Now()); err != nil {
+					s.log("[scheduler] 租约恢复失败: %v", err)
+				}
+				select {
+				case sweepC <- struct{}{}:
+				default:
+				}
 			}
 		}
 	}()
@@ -168,6 +179,7 @@ func (s *Scheduler) Run(ctx context.Context) error {
 	// 停止顺序:停领取(worker 退出循环)→ 取消本实例在途任务 → 等待退出
 	s.CancelInFlight()
 	s.wg.Wait()
+	<-sweepDone // 任务7:补扫器退出后才返回,不留阻塞协程
 	return ctx.Err()
 }
 
@@ -230,7 +242,11 @@ func (s *Scheduler) execute(ctx context.Context, job *model.Job) {
 	if s.docker != nil {
 		ex = executor.NewTaskScopedExecutor(*s.docker, job.ID, job.Attempt)
 	}
-	jobEng, err := BuildJobEngine(s.eng, *job, set, ex, s.image)
+	stepTimeout := time.Duration(0)
+	if s.stepTimeout > 0 && s.stepTimeout < s.cfg.Timeout {
+		stepTimeout = s.stepTimeout
+	}
+	jobEng, err := BuildJobEngine(s.eng, *job, set, ex, s.image, WithStepTimeout(stepTimeout))
 	if err != nil {
 		s.log("[scheduler] job %s 任务引擎构建失败: %v", job.ID, err)
 		_ = s.store.FailJob(job.ID, s.owner, job.Attempt, "job_engine_failed", false, 0, s.cfg.MaxAttempts, time.Now())

@@ -7,6 +7,7 @@ package app
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"akira-reference/internal/diagnosis"
 	"akira-reference/internal/evidence"
@@ -17,13 +18,17 @@ import (
 // BuildJobEngine 从基础引擎派生任务级引擎:
 //   - Toolbox 只含 evidence_actions(白名单动作),解析器绑定本任务快照;
 //   - ContextNote 注入可用证据清单(模型据此引用,不得虚构 ID);
-//   - Full 模式(image 非空)argv 只出现 /evidence/<rel>,宿主绝对路径不进容器参数。
+//   - Full 模式(image 非空)argv 只出现 /evidence/<rel>,宿主绝对路径不进容器参数;
+//   - opts 可注入单步动作时限(任务7:executor.command_timeout_seconds)。
 func BuildJobEngine(base *diagnosis.Engine, job model.Job, set *evidence.Set,
-	exec executor.Executor, image string) (*diagnosis.Engine, error) {
+	exec executor.Executor, image string, opts ...JobOption) (*diagnosis.Engine, error) {
 	if exec == nil {
 		return nil, fmt.Errorf("executor 未配置(job %s)", job.ID)
 	}
 	tool := executor.NewEvidenceActionsTool(exec, set, set.Root, image)
+	for _, o := range opts {
+		o(tool)
+	}
 	tb := diagnosis.NewToolbox()
 	tb.Register(tool)
 	return &diagnosis.Engine{
@@ -36,6 +41,14 @@ func BuildJobEngine(base *diagnosis.Engine, job model.Job, set *evidence.Set,
 		ContextNote:     evidenceContextNote(set),
 		ResolveEvidence: func(target string) (string, error) { return resolveTargetID(set, target) },
 	}, nil
+}
+
+// JobOption 定制任务级引擎的构建参数。
+type JobOption func(tool *executor.EvidenceActionsTool)
+
+// WithStepTimeout 注入单步动作时限(任务7)。
+func WithStepTimeout(d time.Duration) JobOption {
+	return func(tool *executor.EvidenceActionsTool) { tool.SetCommandTimeout(d) }
 }
 
 // resolveTargetID 把步骤目标名(相对文件名)解析为本任务 evidence_id;

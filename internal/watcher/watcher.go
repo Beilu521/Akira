@@ -10,20 +10,40 @@ import (
 	"time"
 )
 
+// DefaultMaxLineBytes 半行缓冲默认上限(任务7:防止无换行长日志无限累积)。
+const DefaultMaxLineBytes = 65536
+
 // splitLines 把"上轮半行缓冲 + 本轮新读到的字节"切成完整行,
 // 返回完整行列表与新的半行缓冲;数据里没有换行符 → 全部留作缓冲。
 // 行尾的 \r 去掉(Windows CRLF 兼容);相邻 \n 产生空行,原样保留(与 tail 行为一致)。
+// 半行缓冲超过 maxLineBytes 时强制截断为可观察的标记行,不无限累积(任务7)。
 // 单独成纯函数:tail 状态机的核心切口必须可测 —— fuzz 用"重组还原输入"不变量轰炸它
-func splitLines(pending, data string) (lines []string, newPending string) {
+func splitLines(pending, data string, maxLineBytes int64) (lines []string, newPending string) {
 	data = pending + data
 	idx := strings.LastIndexByte(data, '\n')
 	if idx < 0 {
+		if int64(len(data)) > maxLineBytes {
+			return []string{truncationMarker(len(data))}, ""
+		}
 		return nil, data
 	}
 	for _, ln := range strings.Split(data[:idx], "\n") {
+		if int64(len(ln)) > maxLineBytes {
+			ln = truncationMarker(len(ln))
+		}
 		lines = append(lines, strings.TrimSuffix(ln, "\r"))
 	}
-	return lines, data[idx+1:]
+	newPending = data[idx+1:]
+	if int64(len(newPending)) > maxLineBytes {
+		lines = append(lines, truncationMarker(len(newPending)))
+		newPending = ""
+	}
+	return lines, newPending
+}
+
+// truncationMarker 超长行的可观察截断标记(带原始长度,便于排查)。
+func truncationMarker(n int) string {
+	return fmt.Sprintf("[line truncated: %d bytes exceeded max]", n)
 }
 
 // sendLines 把一批行送入输出队列;ctx 取消时立即返回 false,调用方据此退出生产循环。
@@ -46,16 +66,25 @@ func sendLines(ctx context.Context, out chan<- string, lines []string) bool {
 //   - 语义按 tail -F(跟随文件名):文件被轮转(rename 后新建)或 truncate 后,自动从头读新文件
 //   - 只通过 channel 对外吐行,不关心谁消费 —— 职责单一,main 里接规则引擎还是接别的都行
 type Watcher struct {
-	path     string        // 要 tail 的日志文件
-	interval time.Duration // 轮询间隔
+	path         string        // 要 tail 的日志文件
+	interval     time.Duration // 轮询间隔
+	maxLineBytes int64         // 单行/半行缓冲上限(<=0 取 DefaultMaxLineBytes)
 }
 
 // New 建一个 Watcher;interval <= 0 时兜底 500ms(计划书默认值)
 func New(path string, interval time.Duration) *Watcher {
+	return NewWithOptions(path, interval, 0)
+}
+
+// NewWithOptions 建一个带单行上限的 Watcher(任务7:配置 watch.max_line_bytes 真正生效)。
+func NewWithOptions(path string, interval time.Duration, maxLineBytes int64) *Watcher {
 	if interval <= 0 {
 		interval = 500 * time.Millisecond
 	}
-	return &Watcher{path: path, interval: interval}
+	if maxLineBytes <= 0 {
+		maxLineBytes = DefaultMaxLineBytes
+	}
+	return &Watcher{path: path, interval: interval, maxLineBytes: maxLineBytes}
 }
 
 // Tail 开始跟随文件,返回只读行流;ctx 取消后 goroutine 退出并关闭 channel
@@ -145,7 +174,7 @@ func (w *Watcher) Tail(ctx context.Context, fromStart bool) (<-chan string, erro
 				if n > 0 {
 					offset += int64(n)
 					var lines []string
-					lines, pending = splitLines(pending, string(buf[:n]))
+					lines, pending = splitLines(pending, string(buf[:n]), w.maxLineBytes)
 					// 发送必须可取消:满队列且下游停读时,裸发送会永远阻塞,
 					// ctx.Done 永远轮不到 —— goroutine 泄漏(A07)
 					if !sendLines(ctx, out, lines) {

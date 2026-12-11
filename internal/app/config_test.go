@@ -98,7 +98,8 @@ func TestLoadConfigRejectsInvalidValues(t *testing.T) {
 	}
 }
 
-// Lite 硬策略:拒绝真实模型、Docker、外部服务端。
+// Lite 硬策略:配置内声明 lite 也直接拒绝网络选项(任务7);
+// --lite 强制改写仍由 EnforceLite 兜底。
 func TestEnforceLiteHardPolicy(t *testing.T) {
 	dir := t.TempDir()
 	cfg, err := app.LoadConfig(writeConfig(t, dir, minimalConfig))
@@ -112,17 +113,17 @@ func TestEnforceLiteHardPolicy(t *testing.T) {
 		t.Fatalf("lite must force mock: %+v", cfg)
 	}
 
+	// 配置声明 lite + 网络选项 → LoadConfig 阶段直接拒绝
 	for _, extra := range []string{
 		"\nllm:\n  provider: real\n",
 		"\nexecutor:\n  type: docker\n",
 		"\nserver:\n  enabled: true\n  addr: 127.0.0.1:8090\n",
+		"\nnotifications:\n  enabled: true\n  webhook_url: http://example.invalid/hook\n",
+		"\nwatch:\n  k8s:\n    enabled: true\n",
+		"\nllm:\n  embedding:\n    enabled: true\n    model: emb-1\n",
 	} {
-		cfg, err := app.LoadConfig(writeConfig(t, dir, minimalConfig+extra))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := cfg.EnforceLite(); err == nil {
-			t.Fatalf("lite must reject %q", extra)
+		if _, err := app.LoadConfig(writeConfig(t, dir, minimalConfig+extra)); err == nil {
+			t.Fatalf("lite config with %q must be rejected at load", extra)
 		}
 	}
 }
