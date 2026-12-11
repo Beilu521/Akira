@@ -100,6 +100,14 @@ var migrations = []migration{
 			)`,
 		},
 	},
+	{
+		version: 3,
+		stmts: []string{
+			// 任务绑定快照(改进计划任务2):空串表示迁移前的旧任务
+			`ALTER TABLE diagnosis_jobs ADD COLUMN snapshot_id TEXT NOT NULL DEFAULT ''`,
+			`CREATE INDEX IF NOT EXISTS idx_jobs_snapshot ON diagnosis_jobs(snapshot_id)`,
+		},
+	},
 }
 
 // applyMigrations 幂等应用全部未执行迁移;每个版本一个事务。

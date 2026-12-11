@@ -43,7 +43,7 @@ func TestSchedulerNeedsReviewOnForgedEvidence(t *testing.T) {
 		})
 	})
 
-	id, _, err := s.SubmitAlert(diskFullAlert("disk_full", "write /data: no space left on device"))
+	id, _, err := s.SubmitAlert(diskFullAlert("disk_full", "write /data: no space left on device"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +81,7 @@ func TestSchedulerHappyPathStillSucceeds(t *testing.T) {
 		return diagnosis.ValidateReport(r, func(string) bool { return true }) // 全部证据已知
 	})
 
-	id, _, err := s.SubmitAlert(diskFullAlert("disk_full", "write /data: no space left on device"))
+	id, _, err := s.SubmitAlert(diskFullAlert("disk_full", "write /data: no space left on device"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

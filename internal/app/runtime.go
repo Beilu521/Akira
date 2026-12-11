@@ -35,6 +35,9 @@ type Runtime struct {
 	sched    *Scheduler
 	notifier *Notifier
 	detector *detector.HotEngine
+	// recent 按来源缓存的最近采集文本行(任务2:K8s 来源快照使用,上限裁剪)
+	recentMu sync.Mutex
+	recent   map[string][]string
 	logf     func(format string, args ...any)
 	// metricsStop 关闭可选的 /metrics HTTP 端点(full + server.enabled;Lite 恒为 nil)
 	metricsStop func()
@@ -155,9 +158,18 @@ func StartRuntime(cfg *Config, creds Credentials) (*Runtime, error) {
 		Backoff:         5 * time.Second,
 		AggregateWindow: time.Duration(cfg.Incident.AggregateWindowSeconds) * time.Second,
 		SweepInterval:   time.Second,
+		EvidenceRoot:    evidenceDir,
 	})
 
+	// 孤立快照回收(任务2):未被任何任务引用且超过保留期的快照目录
+	if inUse, err := store.SnapshotIDsInUse(); err == nil {
+		if n := (&EvidenceService{Root: evidenceDir}).CleanupOrphans(inUse, 24*time.Hour); n > 0 {
+			rt.log("[runtime] 已回收 %d 个孤立快照目录", n)
+		}
+	}
+
 	lock.DbPath = dbPath
+	rt.recent = map[string][]string{}
 	// 通知发送器:Lite 无 webhook 渠道 → 只记账(suppressed);Full + webhook 才外发
 	notifier := NewNotifier(store, NotifierConfig{WebhookURL: cfg.Notifications.WebhookURL})
 	notifier.SetLogf(rt.logfOf())
@@ -359,6 +371,15 @@ func (r *Runtime) submitLine(path, line string) {
 	if len(matches) == 0 {
 		return
 	}
+	r.recentMu.Lock()
+	buf := append(r.recent[path], line)
+	if len(buf) > 50 {
+		buf = buf[len(buf)-50:]
+	}
+	r.recent[path] = buf
+	recent := append([]string(nil), buf...)
+	r.recentMu.Unlock()
+
 	for _, m := range matches {
 		id, merged, err := r.sched.SubmitAlert(model.Alert{
 			Time:      time.Now(),
@@ -367,7 +388,7 @@ func (r *Runtime) submitLine(path, line string) {
 			Severity:  m.Rule.Severity,
 			Line:      line,
 			File:      path,
-		})
+		}, recent)
 		if err != nil {
 			r.log("[runtime] 事件提交失败(采集暂停风险): rule=%s err=%v", m.Rule.ID, err)
 			continue

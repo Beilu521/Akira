@@ -27,9 +27,11 @@ type Incident struct {
 }
 
 // Job 是一次诊断任务的持久状态;领取用条件更新,禁止先 SELECT 再无条件 UPDATE。
+// SnapshotID 绑定本任务专属的不可变证据快照(改进计划任务2):空串表示旧任务/证据缺失。
 type Job struct {
 	ID            string
 	IncidentID    string
+	SnapshotID    string
 	State         string
 	Attempt       int64
 	Version       int64

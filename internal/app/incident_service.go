@@ -3,11 +3,18 @@ package app
 // IncidentService:旧 Alert → 新 Incident 的转换与提交(手册 §5.3 映射规则)。
 // RuleID 保留,File 映射 SourceID,severity 明确映射 P0-P3(未知值落 P3,不无声升级),
 // Line 进入归一化症状参与指纹;Count 至少 1。
+//
+// 提交流程(改进计划任务2):
+//  1. 窗口内归并:只累加计数,不建新任务、不发布快照(重复告警零采集开销);
+//  2. 新事件:先发布不可变快照 → 事件+任务+SnapshotID 同事务落库 → 唤醒;
+//     数据库提交失败立即回收快照,绝不返回"已接收"。
+// SourceID 保留原始路径用于程序审计;送入模型的来源字段在 scheduler 中映射为别名。
 
 import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"path/filepath"
 	"time"
 
 	"akira-reference/internal/metrics"
@@ -50,17 +57,40 @@ func newID(prefix string) string {
 	return prefix + "-" + hex.EncodeToString(b[:])
 }
 
-// SubmitAlert 转换并提交告警:归并窗口内的重复告警只累加事件计数,不重复建任务。
-func (s *Scheduler) SubmitAlert(a model.Alert) (incidentID string, merged bool, err error) {
+// aliasSource 把来源映射为送入模型的稳定别名:宿主绝对路径不进模型上下文,
+// 原路径只保留在数据库审计字段(SourceID)与快照审计标记中。
+func aliasSource(sourceID string) string {
+	if IsK8sSource(sourceID) {
+		return sourceID // k8s://prod 本身不含宿主路径
+	}
+	return "file:" + filepath.Base(sourceID)
+}
+
+// SubmitAlert 转换并提交告警。recent 是该来源最近收集的文本行(仅 K8s 来源用于快照)。
+func (s *Scheduler) SubmitAlert(a model.Alert, recent []string) (incidentID string, merged bool, err error) {
 	inc := AlertToIncident(a, time.Now())
-	jobID := newID("job")
-	merged, err = s.store.SubmitIncident(inc, jobID, s.cfg.AggregateWindow, time.Now())
+	// 1) 窗口内归并:不建任务、不发布快照
+	id, merged, err := s.store.MergeIncident(inc.Fingerprint, inc.Count, s.cfg.AggregateWindow, time.Now())
 	if err != nil {
-		return "", false, err // 数据库不可写时明确报错,不宣称任务已接收
+		return "", false, err
 	}
-	if !merged {
-		s.Wake()
-		metrics.PlatformIncidentsTotal.WithLabelValues("queued").Inc()
+	if merged {
+		return id, true, nil
 	}
-	return inc.ID, merged, nil
+	// 2) 新事件:先固定证据,再提交任务(同一事务绑定 SnapshotID)
+	if s.evidence == nil {
+		return "", false, fmt.Errorf("evidence service not configured")
+	}
+	set, cleanup, err := s.evidence.CaptureForSource(a.File, recent)
+	if err != nil {
+		return "", false, err // 快照发布失败:事件未入库,明确报错(不宣称已接收)
+	}
+	jobID := newID("job")
+	if _, err := s.store.SubmitIncidentWithSnapshot(inc, jobID, set.ID, s.cfg.AggregateWindow, time.Now()); err != nil {
+		cleanup() // 提交失败 → 立即回收孤立快照
+		return "", false, err
+	}
+	s.Wake()
+	metrics.PlatformIncidentsTotal.WithLabelValues("queued").Inc()
+	return inc.ID, false, nil
 }

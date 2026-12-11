@@ -44,9 +44,53 @@ func OpenPlatform(path string) (*SQLiteStore, error) {
 	return &SQLiteStore{db: db}, nil
 }
 
-// SubmitIncident 归并提交:同指纹在聚合窗口内 → 更新 count/last_seen(version+1),不建新 Job;
-// 否则新建 Incident(queued) + Job(queued),同一事务提交。返回 merged=true 表示并入已有事件。
+// SubmitIncident 旧链路兼容入口:等价于无快照绑定的新事件提交(合并语义保留)。
 func (s *SQLiteStore) SubmitIncident(inc *model.Incident, jobID string, window time.Duration, now time.Time) (bool, error) {
+	return s.submitIncident(inc, jobID, "", window, now)
+}
+
+// SubmitIncidentWithSnapshot 新事件 + 任务 + 快照绑定在同一事务提交(改进计划任务2)。
+// 调用方保证快照已发布;数据库失败时由调用方清理孤立快照目录。
+func (s *SQLiteStore) SubmitIncidentWithSnapshot(inc *model.Incident, jobID, snapshotID string,
+	window time.Duration, now time.Time) (bool, error) {
+	return s.submitIncident(inc, jobID, snapshotID, window, now)
+}
+
+// MergeIncident 窗口内归并:同指纹在聚合窗口内只累加计数,不建新任务;
+// 返回被归并事件的 ID 与是否发生归并。
+func (s *SQLiteStore) MergeIncident(fingerprint string, count int64, window time.Duration, now time.Time) (string, bool, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return "", false, fmt.Errorf("归并事件开事务失败: %w", err)
+	}
+	defer tx.Rollback()
+
+	var id string
+	var lastSeenMS int64
+	err = tx.QueryRow(`SELECT id, last_seen_ms FROM incidents
+		WHERE fingerprint = ? ORDER BY last_seen_ms DESC LIMIT 1`, fingerprint).
+		Scan(&id, &lastSeenMS)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, tx.Commit()
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("查询事件指纹失败: %w", err)
+	}
+	nowMS := model.UnixMS(now)
+	if nowMS-lastSeenMS > window.Milliseconds() {
+		return "", false, tx.Commit()
+	}
+	if _, err := tx.Exec(`UPDATE incidents
+		SET count = count + ?, last_seen_ms = ?, version = version + 1 WHERE id = ?`,
+		count, nowMS, id); err != nil {
+		return "", false, fmt.Errorf("归并事件失败: %w", err)
+	}
+	return id, true, tx.Commit()
+}
+
+// submitIncident 事件 + 任务(含 snapshot_id)在同一事务;窗口内归并语义仅旧入口保留。
+func (s *SQLiteStore) submitIncident(inc *model.Incident, jobID, snapshotID string,
+	window time.Duration, now time.Time) (bool, error) {
 	nowMS := model.UnixMS(now)
 	windowMS := window.Milliseconds()
 	tx, err := s.db.Begin()
@@ -86,10 +130,10 @@ func (s *SQLiteStore) SubmitIncident(inc *model.Incident, jobID string, window t
 		return false, fmt.Errorf("写入事件失败: %w", err)
 	}
 	if _, err := tx.Exec(`INSERT INTO diagnosis_jobs
-		(id, incident_id, state, next_run_at_ms, lease_until_ms, owner, attempt, version,
+		(id, incident_id, snapshot_id, state, next_run_at_ms, lease_until_ms, owner, attempt, version,
 		 last_error_code, created_ms, updated_ms)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
-		jobID, inc.ID, model.JobQueued, nowMS, 0, "", 0, 1, "", nowMS, nowMS); err != nil {
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+		jobID, inc.ID, snapshotID, model.JobQueued, nowMS, 0, "", 0, 1, "", nowMS, nowMS); err != nil {
 		return false, fmt.Errorf("写入任务失败: %w", err)
 	}
 	return false, tx.Commit()
@@ -140,9 +184,9 @@ func (s *SQLiteStore) ClaimJob(owner string, now time.Time, lease time.Duration)
 // getJob 读取任务行。
 func (s *SQLiteStore) getJob(id string) (*model.Job, error) {
 	j := &model.Job{}
-	err := s.db.QueryRow(`SELECT id, incident_id, state, attempt, version, owner,
+	err := s.db.QueryRow(`SELECT id, incident_id, snapshot_id, state, attempt, version, owner,
 		last_error_code, next_run_at_ms, lease_until_ms FROM diagnosis_jobs WHERE id = ?`, id).
-		Scan(&j.ID, &j.IncidentID, &j.State, &j.Attempt, &j.Version, &j.Owner,
+		Scan(&j.ID, &j.IncidentID, &j.SnapshotID, &j.State, &j.Attempt, &j.Version, &j.Owner,
 			&j.LastErrorCode, &j.NextRunAtMS, &j.LeaseUntilMS)
 	if err != nil {
 		return nil, fmt.Errorf("读取任务失败: %w", err)
@@ -210,6 +254,24 @@ func (s *SQLiteStore) RecentIncidents(limit int) ([]*model.Incident, error) {
 	return out, rows.Err()
 }
 
+// SnapshotIDsInUse 返回所有被任务引用的快照 ID(孤立快照回收用)。
+func (s *SQLiteStore) SnapshotIDsInUse() (map[string]bool, error) {
+	rows, err := s.db.Query(`SELECT DISTINCT snapshot_id FROM diagnosis_jobs WHERE snapshot_id != ''`)
+	if err != nil {
+		return nil, fmt.Errorf("查询任务快照失败: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("读取快照 ID 失败: %w", err)
+		}
+		out[id] = true
+	}
+	return out, rows.Err()
+}
+
 // LatestReportPayload 返回任务的最新报告载荷。
 func (s *SQLiteStore) LatestReportPayload(jobID string) (string, error) {
 	var payload string
@@ -226,7 +288,7 @@ func (s *SQLiteStore) LatestReportPayload(jobID string) (string, error) {
 
 // RecentJobs 最近 limit 条任务(仪表盘/状态查询)。
 func (s *SQLiteStore) RecentJobs(limit int) ([]*model.Job, error) {
-	rows, err := s.db.Query(`SELECT id, incident_id, state, attempt, version, owner,
+	rows, err := s.db.Query(`SELECT id, incident_id, snapshot_id, state, attempt, version, owner,
 		last_error_code, next_run_at_ms, lease_until_ms FROM diagnosis_jobs
 		ORDER BY updated_ms DESC, id DESC LIMIT ?`, limit)
 	if err != nil {
@@ -236,7 +298,7 @@ func (s *SQLiteStore) RecentJobs(limit int) ([]*model.Job, error) {
 	var out []*model.Job
 	for rows.Next() {
 		j := &model.Job{}
-		if err := rows.Scan(&j.ID, &j.IncidentID, &j.State, &j.Attempt, &j.Version, &j.Owner,
+		if err := rows.Scan(&j.ID, &j.IncidentID, &j.SnapshotID, &j.State, &j.Attempt, &j.Version, &j.Owner,
 			&j.LastErrorCode, &j.NextRunAtMS, &j.LeaseUntilMS); err != nil {
 			return nil, fmt.Errorf("读任务行失败: %w", err)
 		}

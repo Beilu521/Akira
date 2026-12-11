@@ -95,7 +95,7 @@ func TestSchedulerCreatesNotificationOnTerminal(t *testing.T) {
 	s := app.NewScheduler(store, eng, testSchedulerConfig(1, 4, 30*time.Second, 50*time.Millisecond))
 	s.SetNotifier(app.NewNotifier(store, app.NotifierConfig{}))
 
-	id, _, err := s.SubmitAlert(diskFullAlert("disk_full", "write /data: no space left on device"))
+	id, _, err := s.SubmitAlert(diskFullAlert("disk_full", "write /data: no space left on device"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

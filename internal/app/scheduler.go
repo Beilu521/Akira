@@ -34,6 +34,7 @@ type SchedulerConfig struct {
 	Backoff         time.Duration // 可重试失败的再排延迟
 	AggregateWindow time.Duration // 同指纹事件归并窗口
 	SweepInterval   time.Duration // 补扫周期(租约恢复 + 到期兜底)
+	EvidenceRoot    string        // 证据快照根目录(任务2:空 = 不启用快照校验)
 }
 
 // Scheduler 依赖注入的调度器。
@@ -49,6 +50,8 @@ type Scheduler struct {
 	validateReport func(diagnosis.Report) []string
 	// notifier 可选通知发送器(阶段7):终态事件产生通知流水;nil 时不产生
 	notifier *Notifier
+	// evidence 快照服务(任务2):Job.SnapshotID 的加载与校验
+	evidence *EvidenceService
 }
 
 // NewScheduler 构造调度器;owner 标识本实例(租约与取消都按 owner 隔离)。
@@ -78,13 +81,17 @@ func NewScheduler(store *storage.SQLiteStore, eng *diagnosis.Engine, cfg Schedul
 		cfg.SweepInterval = time.Second
 	}
 	host, _ := os.Hostname()
-	return &Scheduler{
+	s := &Scheduler{
 		store: store,
 		eng:   eng,
 		cfg:   cfg,
 		owner: fmt.Sprintf("%s-%d", host, os.Getpid()),
 		wake:  make(chan struct{}, cfg.QueueCapacity),
 	}
+	if cfg.EvidenceRoot != "" {
+		s.evidence = &EvidenceService{Root: cfg.EvidenceRoot}
+	}
+	return s
 }
 
 // SetLogf 注入过程日志;未设置时静默。
@@ -192,11 +199,24 @@ func (s *Scheduler) execute(ctx context.Context, job *model.Job) {
 		_ = s.store.FailJob(job.ID, s.owner, job.Attempt, "incident_missing", false, 0, s.cfg.MaxAttempts, time.Now())
 		return
 	}
+	// 任务2:快照绑定校验 —— 旧任务/绑定缺失不伪造成功;快照不可读同罪
+	if s.evidence == nil || job.SnapshotID == "" {
+		s.log("[scheduler] job %s 无证据快照绑定,标记 evidence_missing", job.ID)
+		_ = s.store.FailJob(job.ID, s.owner, job.Attempt, "evidence_missing", false, 0, s.cfg.MaxAttempts, time.Now())
+		metrics.PlatformIncidentsTotal.WithLabelValues("failed").Inc()
+		return
+	}
+	if _, err := s.evidence.Load(job.SnapshotID); err != nil {
+		s.log("[scheduler] job %s 快照不可读: %v", job.ID, err)
+		_ = s.store.FailJob(job.ID, s.owner, job.Attempt, "evidence_load_failed", false, 0, s.cfg.MaxAttempts, time.Now())
+		metrics.PlatformIncidentsTotal.WithLabelValues("failed").Inc()
+		return
+	}
 	dAlert := diagnosis.Alert{
 		ID:       inc.ID,
 		Severity: inc.Severity,
 		Title:    inc.Title,
-		Source:   inc.SourceID,
+		Source:   aliasSource(inc.SourceID), // 模型只见稳定别名,不见宿主路径
 		Detail:   inc.Title,
 		Time:     time.UnixMilli(inc.LastSeenMS).UTC().Format(time.RFC3339),
 	}

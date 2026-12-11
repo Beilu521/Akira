@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -28,7 +29,31 @@ func testSchedulerConfig(workers, queue int, lease, sweep time.Duration) app.Sch
 		Backoff:         200 * time.Millisecond,
 		AggregateWindow: 2 * time.Second,
 		SweepInterval:   sweep,
+		EvidenceRoot:    testEvidenceRoot(),
 	}
+}
+
+// testEvidenceRoot 每个测试一次调用,返回独占的快照根目录(进程级复用,测试结束统一清理)。
+var testEvidenceRootOnce struct {
+	sync.Once
+	path string
+}
+
+func testEvidenceRoot() string {
+	testEvidenceRootOnce.Do(func() {
+		path, err := os.MkdirTemp("", "akira-test-evidence")
+		if err != nil {
+			panic(err)
+		}
+		testEvidenceRootOnce.path = path
+		// 共享证据文件:调度器测试的告警来源(任务2 按 a.File 采集快照)
+		log := "2026-12-08 09:14:01 ERROR [disk] write /data: no space left on device\n" +
+			"2026-12-08 09:14:05 WARN  [gc] partition /data usage 97%\n"
+		if err := os.WriteFile(filepath.Join(path, "app.log"), []byte(log), 0o644); err != nil {
+			panic(err)
+		}
+	})
+	return testEvidenceRootOnce.path
 }
 
 func diskFullAlert(rule, line string) model.Alert {
@@ -38,7 +63,7 @@ func diskFullAlert(rule, line string) model.Alert {
 		Component: "disk",
 		Severity:  "P2",
 		Line:      line,
-		File:      "examples/diagnosis/evidence/app.log",
+		File:      filepath.Join(testEvidenceRoot(), "app.log"),
 	}
 }
 
@@ -60,7 +85,7 @@ func TestSchedulerEndToEnd(t *testing.T) {
 	eng := mustEngine(t)
 	s := app.NewScheduler(store, eng, testSchedulerConfig(1, 4, 30*time.Second, 50*time.Millisecond))
 
-	id, merged, err := s.SubmitAlert(diskFullAlert("disk_full", "write /data/cache/seg-77.bin: no space left on device"))
+	id, merged, err := s.SubmitAlert(diskFullAlert("disk_full", "write /data/cache/seg-77.bin: no space left on device"), nil)
 	if err != nil || merged {
 		t.Fatalf("submit: merged=%v err=%v", merged, err)
 	}
@@ -91,7 +116,7 @@ func TestSchedulerMergesDuplicateAlerts(t *testing.T) {
 
 	line := "write /data/cache/seg-77.bin: no space left on device"
 	for i := 0; i < 5; i++ {
-		if _, _, err := s.SubmitAlert(diskFullAlert("disk_full", line)); err != nil {
+		if _, _, err := s.SubmitAlert(diskFullAlert("disk_full", line), nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -117,7 +142,7 @@ func TestSchedulerQueueFullNoLoss(t *testing.T) {
 	const n = 8
 	for i := 0; i < n; i++ {
 		// 不同规则 → 不同指纹 → 8 个独立事件/任务;唤醒通道容量 1,大部分信号被丢
-		if _, _, err := s.SubmitAlert(diskFullAlert("rule_"+string(rune('a'+i)), "line for rule "+string(rune('a'+i)))); err != nil {
+		if _, _, err := s.SubmitAlert(diskFullAlert("rule_"+string(rune('a'+i)), "line for rule "+string(rune('a'+i))), nil); err != nil {
 			t.Fatalf("submit #%d: %v", i, err)
 		}
 	}
@@ -143,7 +168,7 @@ func TestSchedulerCrashRecovery(t *testing.T) {
 
 	// 提交后手动领取(模拟 worker 崩溃前持有租约,不再写回)
 	s0 := app.NewScheduler(store, eng, testSchedulerConfig(1, 4, 150*time.Millisecond, time.Second))
-	id, _, err := s0.SubmitAlert(diskFullAlert("disk_full", "write /data/cache/seg-77.bin: no space left on device"))
+	id, _, err := s0.SubmitAlert(diskFullAlert("disk_full", "write /data/cache/seg-77.bin: no space left on device"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +200,7 @@ func TestSchedulerShutdownCancelsInFlight(t *testing.T) {
 	eng := blockingEngine()
 	s := app.NewScheduler(store, eng, testSchedulerConfig(1, 4, 30*time.Second, time.Second))
 
-	id, _, err := s.SubmitAlert(diskFullAlert("disk_full", "blocked symptom"))
+	id, _, err := s.SubmitAlert(diskFullAlert("disk_full", "blocked symptom"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
