@@ -222,7 +222,7 @@ go test -bench . -run XXX ./internal/...                                      # 
 
 > 🏆 战绩:评测框架曾抓出「URL 里的 `503.js` 被 5xx 规则误报」的真 bug;修复后 10 万行合成集精确率 **89.7% → 91.8%**;LogHub 三套真实日志 **精确率 / 召回率均 100%**。它还拦下过作者自己的一次错误优化:中文 bigram 分词"理论上更优",对抗评测集实测 **单字 79.2% > 并集 75.0% > bigram 68.8%**,当场上代码回退 —— 评测驱动开发,连自己的优化冲动都评。
 
-**检索离线基线**(48 查询三层对抗集,纯 TF-IDF、零 API 成本):P@1 = **79.2%**(`go test -run TestSparseRetrievalBaseline -v` 可复现);配置 embedding 后 `eval-retrieval` 的混合检索与它同框对比。
+**检索离线基线**(48 查询三层对抗集、零 API 成本):词频词袋余弦 Top-1 为默认;真 TF-IDF(IDF 权重)已实现并于平台评测集中对比(`go test ./internal/app -run TestPlatformEvaluation -v` 可复现,数字见 docs/validation/platform-evaluation.md);配置 embedding 后 `eval-retrieval` 的混合检索与它同框对比。
 
 ---
 

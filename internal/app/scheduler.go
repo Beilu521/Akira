@@ -256,9 +256,8 @@ func (s *Scheduler) execute(ctx context.Context, job *model.Job) {
 	dAlert := diagnosis.Alert{
 		ID:       inc.ID,
 		Severity: inc.Severity,
-		Title:    inc.Title,
-		Source:   aliasSource(inc.SourceID), // 模型只见稳定别名,不见宿主路径
-		Detail:   inc.Title,
+		Title:    aliasSource(inc.SourceID) + ": " + RedactForModel(inc.Title), // 模型只见稳定别名,不见宿主路径(任务8:脱敏)
+		Detail:   RedactForModel(inc.Title),
 		Time:     time.UnixMilli(inc.LastSeenMS).UTC().Format(time.RFC3339),
 	}
 	start := time.Now()

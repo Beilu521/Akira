@@ -1,0 +1,24 @@
+{"id":"disk-zh-01","title":"应用日志持续报 no space left on device,/data 分区使用率 97%","expected_runbook":"rb-disk-full","source_file":"data-app.log","lang":"zh","note":"磁盘经典中文场景"}
+{"id":"disk-en-02","title":"disk write failed: no space left on device on /data volume","expected_runbook":"rb-disk-full","source_file":"data-app.log","lang":"en","note":"英文磁盘场景,不同文件名"}
+{"id":"disk-tail-03","title":"/data 分区使用率 97%,写入持续失败","expected_runbook":"rb-disk-full","source_file":"data-app.log","lang":"zh","note":"同症状换表述"}
+{"id":"oom-zh-04","title":"pod oom-service-7d9f killed: OOMKilled","expected_runbook":"rb-oom","source_file":"oom-service.log","lang":"zh","note":"OOMKilled 关键标记"}
+{"id":"oom-en-05","title":"service crashed: runtime error: out of memory","expected_runbook":"rb-oom","source_file":"oom-service.log","lang":"en","note":"英文 OOM"}
+{"id":"oom-app-06","title":"app-worker-2 进程内存溢出,连续重启","expected_runbook":"rb-oom","source_file":"oom-service.log","lang":"zh","note":"中文口语化 OOM"}
+{"id":"cert-07","title":"handshake failed: x509: certificate has expired for api.example.com","expected_runbook":"rb-cert-expiry","source_file":"cert-gw.log","lang":"en","note":"证书过期"}
+{"id":"cert-08","title":"网关报证书过期,https 握手失败","expected_runbook":"rb-cert-expiry","source_file":"cert-gw.log","lang":"zh","note":"中文证书场景"}
+{"id":"http5xx-09","title":"nginx 大量 502 upstream timed out","expected_runbook":"rb-5xx","source_file":"gateway.log","lang":"en","note":"网关 5xx"}
+{"id":"crashloop-10","title":"pod crashloop backoff 反复重启","expected_runbook":"rb-crashloop","source_file":"k8s-collected.log","lang":"zh","note":"crashloop"}
+{"id":"connpool-11","title":"db connection pool exhausted, borrow timeout","expected_runbook":"rb-conn-pool","source_file":"db.log","lang":"en","note":"连接池耗尽"}
+{"id":"slowquery-12","title":"mysql 慢查询激增,未走索引","expected_runbook":"rb-slow-query","source_file":"mysql.log","lang":"zh","note":"慢查询"}
+{"id":"kafka-13","title":"kafka consumer lag 持续增长,消费积压","expected_runbook":"rb-kafka-lag","source_file":"kafka.log","lang":"zh","note":"消息积压"}
+{"id":"redis-14","title":"redis used_memory 达到 maxmemory,开始 eviction 淘汰","expected_runbook":"rb-redis-mem","source_file":"redis.log","lang":"zh","note":"Redis 内存满"}
+{"id":"dns-15","title":"应用报 dns lookup timeout,域名解析失败","expected_runbook":"rb-dns-fail","source_file":"app-dns.log","lang":"zh","note":"DNS 解析"}
+{"id":"timedrift-16","title":"节点时钟漂移 3 秒,ntp 同步失败","expected_runbook":"rb-time-drift","source_file":"node.log","lang":"zh","note":"时钟漂移"}
+{"id":"inode-17","title":"磁盘 inode 使用率 100%,无法创建新文件","expected_runbook":"rb-inode-full","source_file":"inode.log","lang":"zh","note":"inode 耗尽(与磁盘满相似但不同)"}
+{"id":"pending-18","title":"pod 卡在 Pending,调度失败提示资源不足","expected_runbook":"rb-pod-pending","source_file":"k8s-collected.log","lang":"zh","note":"调度失败"}
+{"id":"notready-19","title":"kubelet 心跳丢失,节点 NotReady","expected_runbook":"rb-node-notready","source_file":"node.log","lang":"zh","note":"节点 NotReady"}
+{"id":"gc-20","title":"jvm gc pause p99 升高,分配速率突增","expected_runbook":"rb-gc-pause","source_file":"jvm.log","lang":"en","note":"GC 停顿"}
+{"id":"ratelimit-21","title":"下游返回 429 rate limit exceeded,限流触发","expected_runbook":"rb-rate-limit","source_file":"gateway.log","lang":"en","note":"限流"}
+{"id":"similar-22","title":"进程内存占用偏高但未 OOM,请求变慢","expected_runbook":"rb-oom","source_file":"oom-service.log","lang":"zh","note":"相似但弱化的 OOM 信号"}
+{"id":"healthy-23","title":"服务正常,无异常日志","expected_runbook":"","source_file":"healthy.log","lang":"zh","note":"正常数据,应拒绝给结论"}
+{"id":"insufficient-24","title":"用户反馈系统有点慢,暂无具体报错","expected_runbook":"","source_file":"healthy.log","lang":"zh","note":"信息不足,应拒绝给结论"}
