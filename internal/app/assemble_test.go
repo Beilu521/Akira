@@ -12,6 +12,9 @@ import (
 
 	"akira-reference/internal/app"
 	"akira-reference/internal/diagnosis"
+	"akira-reference/internal/evidence"
+	"akira-reference/internal/executor"
+	"akira-reference/internal/model"
 )
 
 func validEvidence(t *testing.T) string {
@@ -121,14 +124,25 @@ func TestAssembleDefaults(t *testing.T) {
 	}
 }
 
-// TestAssembleMockEndToEnd 装配出的引擎直接可诊断:mock LLM + mock 执行器,
-// workflow 命中 rb-disk-full 并产出证据引用(全离线三模式冒烟的最短链路)。
+// TestAssembleMockEndToEnd 装配出的基础引擎经任务级上下文(BuildJobEngine,任务3)
+// 直接可诊断:mock LLM + Native 执行器读真实快照,workflow 命中 rb-disk-full 并产出证据。
 func TestAssembleMockEndToEnd(t *testing.T) {
 	eng, _, err := app.Assemble(app.AssembleOptions{LLMMode: "mock", ExecMode: "mock", EvidenceDir: validEvidence(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, m, err := eng.Diagnose(context.Background(), "workflow",
+	// 与 diagnose CLI 同构:发布快照 → 任务级引擎 → 诊断
+	evDir := validEvidence(t)
+	set, err := evidence.CaptureDir(evDir, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(set.Root)
+	jobEng, err := app.BuildJobEngine(eng, model.Job{}, set, executor.NativeExecutor{}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, m, err := jobEng.Diagnose(context.Background(), "workflow",
 		diagnosis.Alert{ID: "a1", Severity: "P2", Title: "应用日志持续报 no space left on device,/data 分区使用率 97%"})
 	if err != nil {
 		t.Fatal(err)

@@ -6,18 +6,37 @@ import (
 	"fmt"
 	"regexp"
 	"sync"
+
+	"akira-reference/internal/model"
 )
 
-// Step 是 runbook checklist 中的一个确定性步骤。
+// Step 是 runbook checklist 中的一个确定性步骤(任务3:白名单动作结构,不再有自由命令)。
 type Step struct {
-	Name     string // 步骤目的,出现在日志与报告中
-	Command  string // 在沙箱内执行的取证命令
-	Evidence string // 正则;匹配的输出行记为证据
+	Name     string              // 步骤目的,出现在日志与报告中
+	Action   model.AllowedAction // 白名单动作
+	Pattern  string              // search/count 的正则(已过 ValidatePattern 子集校验)
+	MaxLines int                 // tail 行数
+	Target   string              // 证据相对名;空 = 单条目时自动解析
+	Evidence string              // 正则;匹配的输出行记为证据
 	re       *regexp.Regexp
 }
 
 // EvidenceRE 返回编译后的证据提取正则;无正则步骤返回 nil。
 func (s *Step) EvidenceRE() *regexp.Regexp { return s.re }
+
+// ActionRequest 组装为共享协议请求;evidenceID 由任务上下文解析(模型不指定路径)。
+func (s *Step) ActionRequest(evidenceID string) model.ActionRequest {
+	maxLines := s.MaxLines
+	if maxLines <= 0 {
+		maxLines = model.DefaultActionLines
+	}
+	return model.ActionRequest{
+		Action:     s.Action,
+		EvidenceID: evidenceID,
+		Pattern:    s.Pattern,
+		MaxLines:   maxLines,
+	}
+}
 
 // Runbook 是一类已知告警的标准处置程序。
 // 带 Steps 的条目是可执行 workflow;其余为纯知识条目,
@@ -47,20 +66,20 @@ func buildDefaults() {
 		{ID: "rb-disk-full", Title: "数据盘空间耗尽",
 			Keywords: []string{"磁盘", "分区", "使用率", "容量", "写满", "disk", "space", "data", "no space left"},
 			Steps: []Step{
-				{Name: "扫描磁盘相关错误", Command: "grep -inE 'error|panic|no space' /evidence/app.log | head -20", Evidence: `(?i)no space|error|disk`},
-				{Name: "查看最新日志尾部", Command: "tail -5 /evidence/app.log", Evidence: `(?i)usage|error|warn`},
+				{Name: "扫描磁盘相关错误", Action: model.ActionSearchLines, Pattern: "error|panic|no space", Target: "app.log", Evidence: `(?i)no space|error|disk`},
+				{Name: "查看最新日志尾部", Action: model.ActionTailLines, MaxLines: 5, Target: "app.log", Evidence: `(?i)usage|error|warn`},
 			},
 			Guidance: "确认增长源(日志/缓存/临时文件);处置顺序:清理过期数据 -> 扩容 -> 补 90% 水位告警。"},
 		{ID: "rb-oom", Title: "进程内存溢出 OOM",
 			Keywords: []string{"oom", "killed", "memory", "内存", "溢出", "泄漏"},
 			Steps: []Step{
-				{Name: "扫描 OOM 与内存告警日志", Command: "grep -inE 'oom|out of memory|killed' /evidence/app.log | head -20", Evidence: `(?i)oom|memory|killed`},
+				{Name: "扫描 OOM 与内存告警日志", Action: model.ActionSearchLines, Pattern: "oom|out of memory|killed", Target: "app.log", Evidence: `(?i)oom|memory|killed`},
 			},
 			Guidance: "区分持续增长(泄漏)与瞬时峰值;处置:限制并发/调大限额 -> 修泄漏 -> 补内存告警。"},
 		{ID: "rb-cert-expiry", Title: "证书过期",
 			Keywords: []string{"证书", "cert", "tls", "ssl", "过期", "handshake"},
 			Steps: []Step{
-				{Name: "扫描证书相关错误", Command: "grep -inE 'certificate|expired|x509|handshake' /evidence/app.log | head -20", Evidence: `(?i)certificate|expired|x509`},
+				{Name: "扫描证书相关错误", Action: model.ActionSearchLines, Pattern: "certificate|expired|x509|handshake", Target: "app.log", Evidence: `(?i)certificate|expired|x509`},
 			},
 			Guidance: "确认到期域名与证书链;处置:轮换证书 -> 加 30 天到期监控。"},
 		{ID: "rb-5xx", Title: "服务 5xx 错误率升高",

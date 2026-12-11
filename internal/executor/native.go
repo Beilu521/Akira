@@ -18,23 +18,34 @@ func (n NativeExecutor) Run(ctx context.Context, argv []string) (string, error) 
 	if len(argv) == 0 {
 		return "", fmt.Errorf("native executor: empty argv")
 	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	var (
+		out string
+		err error
+	)
 	switch argv[0] {
 	case "grep":
-		return n.grep(argv)
+		out, err = n.grep(ctx, argv)
 	case "tail":
-		return n.tail(argv)
+		out, err = n.tail(ctx, argv)
 	case "wc":
-		return n.wc(argv)
+		out, err = n.wc(ctx, argv)
 	case "ls":
-		return n.ls(argv)
+		out, err = n.ls(ctx, argv)
 	default:
 		// 未进白名单构建器的命令不可能到达;到达即视为政策违约
 		return "", fmt.Errorf("native executor: unsupported command %q (policy violation)", argv[0])
 	}
+	if err != nil {
+		return "", err
+	}
+	return Truncate(out, 64<<10), nil // 输出有界(改进计划任务3)
 }
 
 // grep [-inE|-iE|-c] pattern [--] path
-func (n NativeExecutor) grep(argv []string) (string, error) {
+func (n NativeExecutor) grep(ctx context.Context, argv []string) (string, error) {
 	lineNo, insensitive, extended, count := false, false, false, false
 	var pattern, path string
 	args := argv[1:]
@@ -76,13 +87,16 @@ func (n NativeExecutor) grep(argv []string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("native grep: bad pattern: %v", err)
 	}
-	lines, err := readAllLines(path)
+	lines, err := readAllLines(ctx, path)
 	if err != nil {
 		return "", err
 	}
 	var out []string
 	matched := 0
 	for i, line := range lines {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
 		if re.MatchString(line) {
 			matched++
 			if lineNo {
@@ -99,7 +113,7 @@ func (n NativeExecutor) grep(argv []string) (string, error) {
 }
 
 // tail -n N path
-func (n NativeExecutor) tail(argv []string) (string, error) {
+func (n NativeExecutor) tail(ctx context.Context, argv []string) (string, error) {
 	var nLines int
 	var path string
 	args := argv[1:]
@@ -120,7 +134,7 @@ func (n NativeExecutor) tail(argv []string) (string, error) {
 	if path == "" {
 		return "", fmt.Errorf("native tail: need path")
 	}
-	lines, err := readAllLines(path)
+	lines, err := readAllLines(ctx, path)
 	if err != nil {
 		return "", err
 	}
@@ -131,7 +145,7 @@ func (n NativeExecutor) tail(argv []string) (string, error) {
 }
 
 // wc -l path
-func (n NativeExecutor) wc(argv []string) (string, error) {
+func (n NativeExecutor) wc(ctx context.Context, argv []string) (string, error) {
 	var path string
 	for _, a := range argv[1:] {
 		if a == "-l" {
@@ -142,15 +156,15 @@ func (n NativeExecutor) wc(argv []string) (string, error) {
 	if path == "" {
 		return "", fmt.Errorf("native wc: need path")
 	}
-	lines, err := readAllLines(path)
+	lines, err := readAllLines(ctx, path)
 	if err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("%d %s", len(lines), path), nil
 }
 
-// ls -la path(仅快照目录;时间戳固定避免噪音)
-func (n NativeExecutor) ls(argv []string) (string, error) {
+// ls -la path(仅本任务快照目录;时间戳固定避免噪音)
+func (n NativeExecutor) ls(ctx context.Context, argv []string) (string, error) {
 	var path string
 	for _, a := range argv[1:] {
 		if a == "-la" || a == "-1" {
@@ -173,10 +187,16 @@ func (n NativeExecutor) ls(argv []string) (string, error) {
 	return strings.Join(names, "\n"), nil
 }
 
-func readAllLines(path string) ([]string, error) {
+func readAllLines(ctx context.Context, path string) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("native exec: %v", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	s := strings.ReplaceAll(string(b), "\r\n", "\n")
 	s = strings.TrimSuffix(s, "\n")

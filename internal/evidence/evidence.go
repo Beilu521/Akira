@@ -133,6 +133,17 @@ func (s *Set) ResolveID(evidenceID string) (string, error) {
 	return p, err
 }
 
+// RelPath 返回快照内相对路径(正斜杠);Full 模式容器 /evidence/<rel> 映射依据。
+// 仅接受程序清单中的 ID,拒绝模型指定的任意路径。
+func (s *Set) RelPath(evidenceID string) (string, error) {
+	for _, it := range s.items {
+		if it.EvidenceID == evidenceID {
+			return filepath.ToSlash(it.RelativePath), nil
+		}
+	}
+	return "", fmt.Errorf("未知证据 ID: %s", evidenceID)
+}
+
 // Verify 校验一条引用:属于本快照、清单哈希与当前文件实际哈希一致(改写可检测)、
 // 范围有效、摘录与保存的真实范围匹配。
 func (s *Set) Verify(ref model.EvidenceRef) error {

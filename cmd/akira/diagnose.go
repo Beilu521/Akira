@@ -5,9 +5,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"akira-reference/internal/app"
 	"akira-reference/internal/diagnosis"
+	"akira-reference/internal/evidence"
+	"akira-reference/internal/executor"
+	"akira-reference/internal/model"
 
 	"github.com/spf13/cobra"
 )
@@ -70,7 +74,29 @@ func runDiagnose(f diagnoseFlags) error {
 	}
 	eng.Logf = func(format string, args ...any) { fmt.Printf(format, args...) }
 
-	res, m, err := eng.Diagnose(context.Background(), f.mode, alert)
+	// 历史演示入口(任务3):从 --evidence 目录发布临时快照,走与平台一致的任务级上下文;
+	// --exec mock = Native 原生读快照(零 Docker),--exec docker = 一次性容器只读挂载
+	absEvidence, err := filepath.Abs(f.evidenceDir)
+	if err != nil {
+		return err
+	}
+	var jobExec executor.Executor
+	if f.execMode == "docker" {
+		jobExec = executor.DockerExecutor{}
+	} else {
+		jobExec = executor.NativeExecutor{}
+	}
+	set, err := evidence.CaptureDir(absEvidence, filepath.Dir(absEvidence))
+	if err != nil {
+		return fmt.Errorf("发布证据快照失败: %w", err)
+	}
+	defer os.RemoveAll(set.Root)
+	jobEng, err := app.BuildJobEngine(eng, model.Job{}, set, jobExec, f.image)
+	if err != nil {
+		return err
+	}
+
+	res, m, err := jobEng.Diagnose(context.Background(), f.mode, alert)
 	if err != nil {
 		return fmt.Errorf("diagnosis failed: %w", err)
 	}

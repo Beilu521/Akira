@@ -12,6 +12,7 @@ import (
 
 	"akira-reference/internal/app"
 	"akira-reference/internal/diagnosis"
+	"akira-reference/internal/executor"
 	"akira-reference/internal/llm"
 	"akira-reference/internal/model"
 	"akira-reference/internal/runbook"
@@ -30,6 +31,7 @@ func testSchedulerConfig(workers, queue int, lease, sweep time.Duration) app.Sch
 		AggregateWindow: 2 * time.Second,
 		SweepInterval:   sweep,
 		EvidenceRoot:    testEvidenceRoot(),
+		Executor:        executor.NativeExecutor{},
 	}
 }
 

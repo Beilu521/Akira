@@ -2,6 +2,7 @@ package diagnosis
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
@@ -53,22 +54,38 @@ func (e *Engine) runWorkflow(ctx context.Context, alert Alert) (Result, *Metrics
 	return Result{Mode: "workflow", RunbookID: rb.ID, Report: rep}, m, nil
 }
 
-// executeChecklist 顺序执行全部步骤,每步都经过同一个沙箱工具(三闸门)。
+// executeChecklist 顺序执行全部步骤,每步都是本任务 evidence_actions 的白名单动作。
 func (e *Engine) executeChecklist(ctx context.Context, rb *runbook.Runbook, m *Metrics) (*WorkflowResult, error) {
-	tool, ok := e.Toolbox.Get(sandboxToolName)
+	tool, ok := e.Toolbox.Get(evidenceToolName)
 	if !ok {
-		return nil, fmt.Errorf("tool %q not registered", sandboxToolName)
+		return nil, fmt.Errorf("tool %q not registered", evidenceToolName)
 	}
 	wr := &WorkflowResult{Runbook: rb}
 	for _, s := range rb.Steps {
 		m.Steps.Add(1)
 		m.ToolCalls.Add(1)
-		out, err := tool.Execute(ctx, fmt.Sprintf(`{"command":%q}`, s.Command))
-		sr := StepResult{Name: s.Name, Command: s.Command, Output: out}
+		sr := StepResult{Name: s.Name, Command: fmt.Sprintf("%s target=%s pattern=%q", s.Action, s.Target, s.Pattern)}
+		evID, err := e.resolveEvidenceID(s.Target)
+		if err != nil {
+			sr.Err = err.Error()
+			wr.Failed = true
+			e.logf("  [step] %s -> %s\n", s.Name, oneLine(sr.Err))
+			wr.Steps = append(wr.Steps, sr)
+			continue
+		}
+		args, err := json.Marshal(s.ActionRequest(evID))
+		if err != nil {
+			sr.Err = err.Error()
+			wr.Failed = true
+			wr.Steps = append(wr.Steps, sr)
+			continue
+		}
+		out, err := tool.Execute(ctx, string(args))
 		if err != nil {
 			sr.Err = err.Error()
 			wr.Failed = true
 		} else {
+			sr.Output = out
 			sr.Evidence = collectEvidence(out, s.EvidenceRE())
 		}
 		e.logf("  [step] %s -> %s\n", s.Name, oneLine(sr.Output))
@@ -96,7 +113,7 @@ func collectEvidence(out string, re *regexp.Regexp) []string {
 func (e *Engine) synthesizeWorkflow(ctx context.Context, alert Alert, rb *runbook.Runbook, wr *WorkflowResult, m *Metrics) (Report, error) {
 	m.LLMCalls.Add(1)
 	var b strings.Builder
-	b.WriteString(synthesisPrompt())
+	b.WriteString(e.systemPrefix(synthesisPrompt()))
 	b.WriteString("\n\n" + alert.prompt())
 	fmt.Fprintf(&b, "\n\n[RUNBOOK %s] %s\n指引: %s", rb.ID, rb.Title, rb.Guidance)
 	b.WriteString("\n\n[取证结果]")

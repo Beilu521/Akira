@@ -1,8 +1,9 @@
 package executor
 
 // evidence_actions 工具:证据快照上的白名单动作接口(diagnosis.Tool 契约)。
-// 模型只提供 action/evidence_id/受限参数;路径由程序从清单解析(手册 §8.2/§8.3)。
-// Lite 用 NativeExecutor 在 Go 内处理;Full 用 DockerExecutor 跑同一 argv。
+// 模型只提供 action/evidence_id/受限参数;路径由程序从清单解析(改进计划任务3):
+//   - Lite(NativeExecutor):argv 直接使用宿主快照路径(程序解析,非模型);
+//   - Full(Docker):先取清单相对路径映射为 /evidence/<rel>,宿主绝对路径不进 argv。
 
 import (
 	"context"
@@ -12,15 +13,18 @@ import (
 // EvidenceToolName 是注册进诊断工具箱的工具名。
 const EvidenceToolName = "evidence_actions"
 
-// EvidenceResolver 把 evidence_id 解析为快照内绝对路径;未知 ID 即拒绝。
+// EvidenceResolver 把 evidence_id 解析为快照内路径;未知 ID 即拒绝。
 type EvidenceResolver interface {
+	// ResolveID 返回宿主侧快照文件绝对路径(仅程序内部使用,不进模型上下文)。
 	ResolveID(evidenceID string) (string, error)
+	// RelPath 返回快照内相对路径(正斜杠) —— 容器内 /evidence/<rel> 映射依据。
+	RelPath(evidenceID string) (string, error)
 }
 
 type EvidenceActionsTool struct {
 	ex       Executor
 	resolver EvidenceResolver
-	root     string // 快照根目录(list_evidence 展示用)
+	root     string // 快照集目录(list_evidence 展示用)
 	image    string // Full 模式容器镜像;空表示原生执行
 	maxOut   int
 }
@@ -32,9 +36,10 @@ func NewEvidenceActionsTool(ex Executor, resolver EvidenceResolver, root, image 
 func (t *EvidenceActionsTool) Name() string { return EvidenceToolName }
 
 func (t *EvidenceActionsTool) Description() string {
-	return "对本次事件采集的只读证据快照执行白名单动作:" +
-		"search_lines(正则检索)、tail_lines(末尾 N 行)、count_lines(计数)、list_evidence(列出清单)。" +
-		"参数只有 action/evidence_id/pattern/max_lines;不接受任何 shell 命令或文件路径。"
+	return "对本任务专属的只读证据快照执行白名单动作:" +
+		"search_lines(正则检索)、tail_lines(末尾 N 行)、count_lines(计数)、list_evidence(列出本任务清单)。" +
+		"参数只有 action/evidence_id/pattern/max_lines;不接受任何 shell 命令或文件路径;" +
+		"只能引用系统提示中列出的本任务 evidence_id,不能引用其他事件的证据。"
 }
 
 func (t *EvidenceActionsTool) Schema() map[string]any {
@@ -42,7 +47,7 @@ func (t *EvidenceActionsTool) Schema() map[string]any {
 		"type": "object",
 		"properties": map[string]any{
 			"action":      map[string]any{"type": "string", "enum": []string{"search_lines", "tail_lines", "count_lines", "list_evidence"}},
-			"evidence_id": map[string]any{"type": "string", "description": "清单中的证据 ID(ev- 开头)"},
+			"evidence_id": map[string]any{"type": "string", "description": "本任务清单中的证据 ID(ev- 开头)"},
 			"pattern":     map[string]any{"type": "string", "description": "search_lines/count_lines 的正则,最长 256"},
 			"max_lines":   map[string]any{"type": "integer", "description": "tail_lines 行数,1-500"},
 		},
@@ -56,18 +61,32 @@ func (t *EvidenceActionsTool) Execute(ctx context.Context, args string) (string,
 		return "", err
 	}
 	var argv []string
-	if req.Action == ActionListEvidence {
-		argv = BuildActionArgv(req, t.root)
-	} else {
-		path, err := t.resolver.ResolveID(req.EvidenceID)
+	switch req.Action {
+	case ActionListEvidence:
+		// 仅本任务清单:root 就是本任务快照集目录,不含其他事件
+		path := t.root
+		if t.image != "" {
+			path = "/evidence" // Full:root 挂载为容器 /evidence
+		}
+		argv = BuildActionArgv(req, path)
+	default:
+		hostPath, err := t.resolver.ResolveID(req.EvidenceID)
 		if err != nil {
 			return "", err // 未知证据 ID:模型不能引用不存在的证据
 		}
-		argv = BuildActionArgv(req, path)
-	}
-	if t.image != "" {
-		// Full 路径(image 非空):同一动作包装进一次性容器,结果契约相同
-		argv = DockerActionArgs(t.image, t.root, argv)
+		argvPath := hostPath
+		if t.image != "" {
+			// Full:宿主绝对路径不进 argv;以清单相对路径映射 /evidence/<rel>
+			rel, err := t.resolver.RelPath(req.EvidenceID)
+			if err != nil {
+				return "", err
+			}
+			argvPath = "/evidence/" + rel
+		}
+		argv = BuildActionArgv(req, argvPath)
+		if t.image != "" {
+			argv = DockerActionArgs(t.image, t.root, argv)
+		}
 	}
 	out, err := t.ex.Run(ctx, argv)
 	if err != nil {

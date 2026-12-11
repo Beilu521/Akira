@@ -17,6 +17,7 @@ import (
 
 	"akira-reference/internal/detector"
 	"akira-reference/internal/diagnosis"
+	"akira-reference/internal/executor"
 	"akira-reference/internal/metrics"
 	"akira-reference/internal/model"
 	"akira-reference/internal/storage"
@@ -148,6 +149,14 @@ func StartRuntime(cfg *Config, creds Credentials) (*Runtime, error) {
 	}
 
 	lease := time.Duration(cfg.DiagTimeoutSeconds())*time.Second + 30*time.Second
+	// 任务3:执行器选择 —— Lite 一律 Native(Go 原生读快照,零进程派生);
+	// Full 用 Docker(任务4 接入任务级容器与配置传递)
+	var jobExec executor.Executor
+	if cfg.Mode == "lite" {
+		jobExec = executor.NativeExecutor{}
+	} else {
+		jobExec = executor.DockerExecutor{MaxOut: int64(cfg.Executor.OutputLimitBytes)}
+	}
 	rt.sched = NewScheduler(store, diagEng, SchedulerConfig{
 		Mode:            cfg.Diagnosis.Mode,
 		Workers:         cfg.DiagWorkers(),
@@ -159,6 +168,8 @@ func StartRuntime(cfg *Config, creds Credentials) (*Runtime, error) {
 		AggregateWindow: time.Duration(cfg.Incident.AggregateWindowSeconds) * time.Second,
 		SweepInterval:   time.Second,
 		EvidenceRoot:    evidenceDir,
+		Executor:        jobExec,
+		Image:           cfg.Executor.Image,
 	})
 
 	// 孤立快照回收(任务2):未被任何任务引用且超过保留期的快照目录

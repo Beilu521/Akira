@@ -35,6 +35,8 @@ type SchedulerConfig struct {
 	AggregateWindow time.Duration // 同指纹事件归并窗口
 	SweepInterval   time.Duration // 补扫周期(租约恢复 + 到期兜底)
 	EvidenceRoot    string        // 证据快照根目录(任务2:空 = 不启用快照校验)
+	Executor        executor.Executor
+	Image           string // Full 模式容器镜像;Lite 忽略
 }
 
 // Scheduler 依赖注入的调度器。
@@ -52,6 +54,9 @@ type Scheduler struct {
 	notifier *Notifier
 	// evidence 快照服务(任务2):Job.SnapshotID 的加载与校验
 	evidence *EvidenceService
+	// executor/image 任务级执行器(任务3):lite→NativeExecutor,full→DockerExecutor
+	executor executor.Executor
+	image    string
 }
 
 // NewScheduler 构造调度器;owner 标识本实例(租约与取消都按 owner 隔离)。
@@ -91,6 +96,8 @@ func NewScheduler(store *storage.SQLiteStore, eng *diagnosis.Engine, cfg Schedul
 	if cfg.EvidenceRoot != "" {
 		s.evidence = &EvidenceService{Root: cfg.EvidenceRoot}
 	}
+	s.executor = cfg.Executor
+	s.image = cfg.Image
 	return s
 }
 
@@ -206,9 +213,18 @@ func (s *Scheduler) execute(ctx context.Context, job *model.Job) {
 		metrics.PlatformIncidentsTotal.WithLabelValues("failed").Inc()
 		return
 	}
-	if _, err := s.evidence.Load(job.SnapshotID); err != nil {
+	set, err := s.evidence.Load(job.SnapshotID)
+	if err != nil {
 		s.log("[scheduler] job %s 快照不可读: %v", job.ID, err)
 		_ = s.store.FailJob(job.ID, s.owner, job.Attempt, "evidence_load_failed", false, 0, s.cfg.MaxAttempts, time.Now())
+		metrics.PlatformIncidentsTotal.WithLabelValues("failed").Inc()
+		return
+	}
+	// 任务3:任务级引擎 —— 独立工具箱 + 本任务快照解析器;Full 走容器路径映射
+	jobEng, err := BuildJobEngine(s.eng, *job, set, s.executor, s.image)
+	if err != nil {
+		s.log("[scheduler] job %s 任务引擎构建失败: %v", job.ID, err)
+		_ = s.store.FailJob(job.ID, s.owner, job.Attempt, "job_engine_failed", false, 0, s.cfg.MaxAttempts, time.Now())
 		metrics.PlatformIncidentsTotal.WithLabelValues("failed").Inc()
 		return
 	}
@@ -221,7 +237,7 @@ func (s *Scheduler) execute(ctx context.Context, job *model.Job) {
 		Time:     time.UnixMilli(inc.LastSeenMS).UTC().Format(time.RFC3339),
 	}
 	start := time.Now()
-	res, m, err := s.eng.Diagnose(jobCtx, s.cfg.Mode, dAlert)
+	res, m, err := jobEng.Diagnose(jobCtx, s.cfg.Mode, dAlert)
 	dur := time.Since(start)
 	if err != nil {
 		code, retryable := classifyDiagError(err)

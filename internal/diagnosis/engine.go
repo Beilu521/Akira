@@ -50,6 +50,9 @@ type Result struct {
 }
 
 // Engine 组装诊断策略:LLM 与沙箱工具注入,模式只决定"谁决定取证步骤"。
+// 任务级上下文(任务3):ContextNote 注入可用证据清单;ResolveEvidence 把
+// runbook/计划步骤的目标名解析为本任务 evidence_id —— 两者由 BuildJobEngine 注入,
+// 缺失时 workflow/plan 直接报错,不静默降级。
 type Engine struct {
 	LLM        LLM
 	Toolbox    *Toolbox
@@ -58,6 +61,10 @@ type Engine struct {
 	MatchScore float64
 	// Logf 可选的过程日志(工具调用/步骤执行);nil 时库保持静默。
 	Logf func(format string, args ...any)
+	// ContextNote 每任务证据上下文(可用 evidence_id 清单),注入全部 system 提示。
+	ContextNote string
+	// ResolveEvidence 解析步骤目标名 → 本任务 evidence_id;nil = 无任务级证据上下文。
+	ResolveEvidence func(target string) (string, error)
 }
 
 func (e *Engine) logf(format string, args ...any) {
@@ -66,8 +73,24 @@ func (e *Engine) logf(format string, args ...any) {
 	}
 }
 
-// sandboxToolName 是 workflow/plan 模式执行取证步骤所用的注册工具名。
-const sandboxToolName = "sandbox_exec"
+// evidenceToolName 是三种模式统一使用的注册工具名(任务3:白名单动作)。
+const evidenceToolName = "evidence_actions"
+
+// resolveEvidenceID 解析步骤目标;无任务级上下文时明确报错。
+func (e *Engine) resolveEvidenceID(target string) (string, error) {
+	if e.ResolveEvidence == nil {
+		return "", fmt.Errorf("engine 缺少任务级证据上下文(需要 job engine)")
+	}
+	return e.ResolveEvidence(target)
+}
+
+// systemPrefix 组装 system 提示的公共前缀:角色提示 + 证据清单注记。
+func (e *Engine) systemPrefix(rolePrompt string) string {
+	if e.ContextNote == "" {
+		return rolePrompt
+	}
+	return rolePrompt + "\n\n" + e.ContextNote
+}
 
 // Diagnose 按模式分发。
 func (e *Engine) Diagnose(ctx context.Context, mode string, alert Alert) (Result, *Metrics, error) {

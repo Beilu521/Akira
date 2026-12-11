@@ -133,7 +133,7 @@ func TestDiagnosisMockScripts(t *testing.T) {
 
 	// planner 分支
 	reply, err := m.Chat(ctx, []Message{{Role: "system", Content: planSystemPromptForTest()}}, nil)
-	if err != nil || reply.Content != DiagnosisMockPlanJSON {
+	if err != nil || reply.Content != DiagnosisMockPlanActions {
 		t.Fatalf("planner branch: %v %q", err, reply.Content)
 	}
 
@@ -146,6 +146,15 @@ func TestDiagnosisMockScripts(t *testing.T) {
 		t.Fatalf("synthesis hit branch: %q", reply.Content)
 	}
 
+	// synthesis 分支:取证到 OOM → OOM 报告(场景由真实输出决定)
+	reply, _ = m.Chat(ctx, []Message{
+		{Role: "system", Content: "ROLE: synthesis"},
+		{Role: "user", Content: "pod killed: OOMKilled"},
+	}, nil)
+	if reply.Content != DiagnosisMockOOMReport {
+		t.Fatalf("synthesis oom branch: %q", reply.Content)
+	}
+
 	// synthesis 分支:未取证到 → 降级报告
 	reply, _ = m.Chat(ctx, []Message{
 		{Role: "system", Content: "ROLE: synthesis"},
@@ -155,9 +164,12 @@ func TestDiagnosisMockScripts(t *testing.T) {
 		t.Fatalf("synthesis miss branch: %q", reply.Content)
 	}
 
-	// react 循环:第一轮给工具调用
-	reply, _ = m.Chat(ctx, []Message{{Role: "system", Content: "react"}}, nil)
-	if reply.ToolName != "sandbox_exec" || reply.ToolArgs != DiagnosisMockGrepCmd {
+	// react 循环:第一轮给白名单动作调用,evidence_id 从系统提示提取
+	reply, _ = m.Chat(ctx, []Message{
+		{Role: "system", Content: "react\n[AVAILABLE EVIDENCE 本任务证据清单]\n- ev-0123456789abcdef (app.log, 5 行)"},
+	}, nil)
+	if reply.ToolName != "evidence_actions" || !strings.Contains(reply.ToolArgs, "ev-0123456789abcdef") ||
+		!strings.Contains(reply.ToolArgs, `"action":"search_lines"`) {
 		t.Fatalf("react tool call: %+v", reply)
 	}
 

@@ -46,8 +46,8 @@ func TestParseActionRequestClampsParams(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if req.MaxLines != maxActionLines {
-		t.Fatalf("max_lines = %d, want clamp %d", req.MaxLines, maxActionLines)
+	if req.MaxLines != MaxActionLines {
+		t.Fatalf("max_lines = %d, want clamp %d", req.MaxLines, MaxActionLines)
 	}
 	req, err = ParseActionRequest(`{"action":"search_lines","pattern":"` + strings.Repeat("a", 300) + `"}`)
 	if err == nil {

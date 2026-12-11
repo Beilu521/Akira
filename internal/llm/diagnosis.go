@@ -9,8 +9,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -127,15 +129,18 @@ func (r *DiagnosisClient) chatOnce(ctx context.Context, msgs []Message, tools []
 // ---------- Mock 客户端:脚本化确定性回包,用于测试与无 API 冒烟 ----------
 
 // DiagnosisMock 按 system 消息中的阶段标记(ROLE: planner / ROLE: synthesis)分脚本回包。
+// 任务3:react/plan 脚本改为白名单动作;evidence_id 从系统提示的任务清单中确定性提取。
 const (
-	// DiagnosisMockGrepCmd 是 react 循环 mock 的取证请求。
-	DiagnosisMockGrepCmd = `{"command":"grep -inE 'error|panic|no space' /evidence/app.log | head -20"}`
-	// DiagnosisMockPlanJSON 是 planner 分支的剧本计划。
-	DiagnosisMockPlanJSON = `{"steps":[{"name":"scan disk errors in evidence","command":"grep -inE 'error|panic|no space' /evidence/app.log | head -20"},{"name":"inspect recent evidence tail","command":"tail -5 /evidence/app.log"}]}`
+	// DiagnosisMockSearchArgsPattern 是 react 循环 mock 的检索动作模板(占位符为 evidence_id)。
+	DiagnosisMockSearchArgsPattern = `{"action":"search_lines","evidence_id":%q,"pattern":"oom|no space|error|panic|expired|certificate","max_lines":20}`
+	// DiagnosisMockPlanActions 是 planner 分支的动作计划(target 由任务上下文解析)。
+	DiagnosisMockPlanActions = `{"steps":[{"name":"scan disk errors in evidence","action":"search_lines","target":"app.log","pattern":"oom|no space|error|panic|expired","max_lines":20},{"name":"inspect recent evidence tail","action":"tail_lines","target":"app.log","max_lines":5}]}`
 	// DiagnosisMockReport 是取证命中 no space 时的剧本报告。
 	DiagnosisMockReport = `{"summary":"磁盘空间告警:/data 分区写满导致写入失败","root_cause":"证据显示应用写入持续报 no space left on device,/data 使用率 97%,GC 驱逐未能缓解","severity":"P2","evidence":["app.log:12 write /data/cache/seg-77.bin: no space left on device","app.log:21 partition /data usage 97%"],"actions":["清理 /data 过期缓存段或对数据盘扩容","为 /data 增加 90% 水位告警","临时下调写入速率"]}`
+	// DiagnosisMockOOMReport 是取证命中 OOM 时的剧本报告(任务3:场景由真实输出决定)。
+	DiagnosisMockOOMReport = `{"summary":"进程因内存超限被终止(OOM)","root_cause":"证据显示容器进程 OOMKilled/内存耗尽,与磁盘容量无关","severity":"P1","evidence":["OOMKilled","out of memory"],"actions":["限制进程内存或提高限额","排查泄漏与并发峰值","补充内存水位告警"]}`
 	// DiagnosisMockReportBlocked 是未取证到目标内容时的降级报告。
-	DiagnosisMockReportBlocked = `{"summary":"取证命令被安全闸门拦截,无法产出结论","root_cause":"LLM 请求的命令未通过黑名单/沙箱校验","severity":"P3","evidence":["工具返回的拦截错误原文"],"actions":["人工复核命令合法性后重试"]}`
+	DiagnosisMockReportBlocked = `{"summary":"取证未命中目标症状,无法产出结论","root_cause":"取证输出中未出现已知症状关键词","severity":"P3","evidence":["工具输出原文"],"actions":["人工复核证据范围"]}`
 )
 
 // DiagnosisMock 是零外呼的剧本客户端:即使环境残留真实凭据也绝不联网。
@@ -143,25 +148,40 @@ type DiagnosisMock struct{}
 
 func NewDiagnosisMock() *DiagnosisMock { return &DiagnosisMock{} }
 
+var diagEvIDPattern = regexp.MustCompile(`ev-[0-9a-f]{16}`)
+
+func diagExtractEvidenceID(text string) string {
+	return diagEvIDPattern.FindString(text)
+}
+
+// diagPickReport 依据真实取证输出选择剧本报告(场景由数据决定,不由输入文件名决定)。
+func diagPickReport(text string) string {
+	switch {
+	case strings.Contains(text, "OOMKilled") || strings.Contains(text, "out of memory"):
+		return DiagnosisMockOOMReport
+	case strings.Contains(text, "no space"):
+		return DiagnosisMockReport
+	default:
+		return DiagnosisMockReportBlocked
+	}
+}
+
 func (m *DiagnosisMock) Chat(ctx context.Context, msgs []Message, tools []ToolDefinition) (LLMReply, error) {
 	sys := msgs[0].Content
 	last := msgs[len(msgs)-1]
 	switch {
 	case strings.Contains(sys, "ROLE: planner"):
-		return LLMReply{Content: DiagnosisMockPlanJSON}, nil
+		return LLMReply{Content: DiagnosisMockPlanActions}, nil
 	case strings.Contains(sys, "ROLE: synthesis"):
-		if strings.Contains(diagMsgText(msgs), "no space") {
-			return LLMReply{Content: DiagnosisMockReport}, nil
-		}
-		return LLMReply{Content: DiagnosisMockReportBlocked}, nil
+		return LLMReply{Content: diagPickReport(diagMsgText(msgs))}, nil
 	default: // react 循环
 		if last.Role == "tool" {
-			if strings.Contains(last.Content, "no space") {
-				return LLMReply{Content: DiagnosisMockReport}, nil
-			}
-			return LLMReply{Content: DiagnosisMockReportBlocked}, nil
+			return LLMReply{Content: diagPickReport(last.Content)}, nil
 		}
-		return LLMReply{ToolName: "sandbox_exec", ToolArgs: DiagnosisMockGrepCmd}, nil
+		return LLMReply{
+			ToolName: "evidence_actions",
+			ToolArgs: fmt.Sprintf(DiagnosisMockSearchArgsPattern, diagExtractEvidenceID(sys)),
+		}, nil
 	}
 }
 

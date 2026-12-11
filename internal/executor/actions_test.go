@@ -128,9 +128,21 @@ func TestEvidenceToolDockerWrapping(t *testing.T) {
 		t.Fatal("docker path did not dispatch")
 	}
 	joined := strings.Join(mock.Calls[0], " ")
-	for _, gate := range []string{"--network=none", "--read-only", "--cap-drop=ALL", set.Root + ":/evidence:ro", "tail", "-n", "3"} {
+	for _, gate := range []string{"--network=none", "--read-only", "--cap-drop=ALL", set.Root + ":/evidence:ro", "tail", "-n", "3", "/evidence/app.log"} {
 		if !strings.Contains(joined, gate) {
 			t.Fatalf("docker contract missing %q in %s", gate, joined)
 		}
+	}
+	// 宿主绝对路径不得进入命令部分(挂载声明 -v 除外)
+	cmdIdx := 0
+	for i, a := range mock.Calls[0] {
+		if a == "alpine:3.20" {
+			cmdIdx = i
+			break
+		}
+	}
+	cmdPart := strings.Join(mock.Calls[0][cmdIdx:], " ")
+	if !strings.Contains(cmdPart, "/evidence/app.log") || strings.Contains(cmdPart, set.Root) {
+		t.Fatalf("host path leaked into command argv: %s", cmdPart)
 	}
 }
