@@ -31,11 +31,116 @@ func (s *PlatformService) IncidentList(limit int) ([]*model.Incident, error) {
 	return s.store.RecentIncidents(limit)
 }
 
+// ===== HTTP 边界 DTO(A05) =====
+// 领域模型不带 json tag,直接序列化会泄漏 Go 字段名(ID/LastSeenMS/RuleID),
+// 页面按 id/last_seen_ms/rule_id 读取会拿到空值。DTO 是唯一对外契约,
+// 两个传输层(stdlib Dashboard 与 Gin)共用,保证合同一致。
+
+type IncidentDTO struct {
+	ID            string `json:"id"`
+	SchemaVersion int    `json:"schema_version"`
+	SourceID      string `json:"source_id"`
+	RuleID        string `json:"rule_id"`
+	Severity      string `json:"severity"`
+	Title         string `json:"title"`
+	FirstSeenMS   int64  `json:"first_seen_ms"`
+	LastSeenMS    int64  `json:"last_seen_ms"`
+	Count         int64  `json:"count"`
+	Status        string `json:"status"`
+	Version       int64  `json:"version"`
+}
+
+type JobDTO struct {
+	ID            string `json:"id"`
+	IncidentID    string `json:"incident_id"`
+	SnapshotID    string `json:"snapshot_id"`
+	State         string `json:"state"`
+	Attempt       int64  `json:"attempt"`
+	Version       int64  `json:"version"`
+	Owner         string `json:"owner"`
+	LastErrorCode string `json:"last_error_code"`
+	NextRunAtMS   int64  `json:"next_run_at_ms"`
+	LeaseUntilMS  int64  `json:"lease_until_ms"`
+}
+
+type NotificationDTO struct {
+	ID         int64  `json:"id"`
+	IncidentID string `json:"incident_id"`
+	JobID      string `json:"job_id"`
+	Channel    string `json:"channel"`
+	Status     string `json:"status"`
+	Payload    string `json:"payload"`
+	Error      string `json:"error"`
+	CreatedMS  int64  `json:"created_ms"`
+	SentMS     int64  `json:"sent_ms"`
+}
+
+type ApprovalDTO struct {
+	ID          int64  `json:"id"`
+	IncidentID  string `json:"incident_id"`
+	ActionIndex int64  `json:"action_index"`
+	ActionText  string `json:"action_text"`
+	Approver    string `json:"approver"`
+	Note        string `json:"note"`
+	Status      string `json:"status"`
+	CreatedMS   int64  `json:"created_ms"`
+}
+
+func PublicIncident(i *model.Incident) IncidentDTO {
+	return IncidentDTO{i.ID, i.SchemaVersion, i.SourceID, i.RuleID, i.Severity, i.Title,
+		i.FirstSeenMS, i.LastSeenMS, i.Count, i.Status, i.Version}
+}
+
+func PublicIncidents(in []*model.Incident) []IncidentDTO {
+	out := make([]IncidentDTO, 0, len(in))
+	for _, i := range in {
+		out = append(out, PublicIncident(i))
+	}
+	return out
+}
+
+func PublicJob(j *model.Job) JobDTO {
+	return JobDTO{j.ID, j.IncidentID, j.SnapshotID, j.State, j.Attempt, j.Version,
+		j.Owner, j.LastErrorCode, j.NextRunAtMS, j.LeaseUntilMS}
+}
+
+func PublicJobs(in []*model.Job) []JobDTO {
+	out := make([]JobDTO, 0, len(in))
+	for _, j := range in {
+		out = append(out, PublicJob(j))
+	}
+	return out
+}
+
+func PublicNotification(n *storage.Notification) NotificationDTO {
+	return NotificationDTO{n.ID, n.IncidentID, n.JobID, n.Channel, n.Status, n.Payload, n.Error, n.CreatedMS, n.SentMS}
+}
+
+func PublicNotifications(in []*storage.Notification) []NotificationDTO {
+	out := make([]NotificationDTO, 0, len(in))
+	for _, n := range in {
+		out = append(out, PublicNotification(n))
+	}
+	return out
+}
+
+func PublicApproval(a *storage.Approval) ApprovalDTO {
+	return ApprovalDTO{a.ID, a.IncidentID, a.ActionIndex, a.ActionText, a.Approver, a.Note, a.Status, a.CreatedMS}
+}
+
+func PublicApprovals(in []*storage.Approval) []ApprovalDTO {
+	out := make([]ApprovalDTO, 0, len(in))
+	for _, a := range in {
+		out = append(out, PublicApproval(a))
+	}
+	return out
+}
+
 // IncidentDetail 事件详情:事件 + 最新报告 + 审批记录。
 type IncidentDetail struct {
-	Incident  *model.Incident     `json:"incident"`
-	Report    json.RawMessage     `json:"report"`
-	Approvals []*storage.Approval `json:"approvals"`
+	Incident  IncidentDTO     `json:"incident"`
+	Report    json.RawMessage `json:"report"`
+	Approvals []ApprovalDTO   `json:"approvals"`
 }
 
 func (s *PlatformService) Incident(id string) (*IncidentDetail, error) {
@@ -54,7 +159,7 @@ func (s *PlatformService) Incident(id string) (*IncidentDetail, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &IncidentDetail{Incident: inc, Report: json.RawMessage(payload), Approvals: approvals}, nil
+	return &IncidentDetail{Incident: PublicIncident(inc), Report: json.RawMessage(payload), Approvals: PublicApprovals(approvals)}, nil
 }
 
 // JobList 最近任务。

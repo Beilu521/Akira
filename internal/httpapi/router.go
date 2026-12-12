@@ -48,7 +48,7 @@ func New(svc *app.PlatformService, token string) *gin.Engine {
 				c.JSON(500, gin.H{"error": err.Error()})
 				return
 			}
-			c.JSON(200, gin.H{"counts": counts, "incidents": recent})
+			c.JSON(200, gin.H{"counts": counts, "incidents": app.PublicIncidents(recent)})
 		})
 		api.GET("/incident/:id", func(c *gin.Context) {
 			detail, err := svc.Incident(c.Param("id"))
@@ -64,7 +64,7 @@ func New(svc *app.PlatformService, token string) *gin.Engine {
 				c.JSON(500, gin.H{"error": err.Error()})
 				return
 			}
-			c.JSON(200, gin.H{"jobs": jobs})
+			c.JSON(200, gin.H{"jobs": app.PublicJobs(jobs)})
 		})
 		api.GET("/notifications", func(c *gin.Context) {
 			notices, err := svc.NotificationList(limitParam(c, 50, 500))
@@ -72,7 +72,7 @@ func New(svc *app.PlatformService, token string) *gin.Engine {
 				c.JSON(500, gin.H{"error": err.Error()})
 				return
 			}
-			c.JSON(200, gin.H{"notifications": notices})
+			c.JSON(200, gin.H{"notifications": app.PublicNotifications(notices)})
 		})
 		api.GET("/approvals", func(c *gin.Context) {
 			approvals, err := svc.ApprovalList(c.Query("incident_id"), limitParam(c, 50, 500))
@@ -80,7 +80,7 @@ func New(svc *app.PlatformService, token string) *gin.Engine {
 				c.JSON(500, gin.H{"error": err.Error()})
 				return
 			}
-			c.JSON(200, gin.H{"approvals": approvals})
+			c.JSON(200, gin.H{"approvals": app.PublicApprovals(approvals)})
 		})
 		api.POST("/approve", func(c *gin.Context) {
 			c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, limit)

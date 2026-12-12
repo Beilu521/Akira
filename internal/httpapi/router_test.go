@@ -87,8 +87,15 @@ func contractAssertions(t *testing.T, h http.Handler) {
 		t.Fatalf("incidents = %d", code)
 	}
 	var list struct {
-		Counts    map[string]int64              `json:"counts"`
-		Incidents []struct{ ID, Status string } `json:"incidents"`
+		Counts    map[string]int64 `json:"counts"`
+		Incidents []struct {
+			ID         string `json:"id"`
+			Status     string `json:"status"`
+			RuleID     string `json:"rule_id"`
+			SourceID   string `json:"source_id"`
+			Severity   string `json:"severity"`
+			LastSeenMS int64  `json:"last_seen_ms"`
+		} `json:"incidents"`
 	}
 	if err := json.Unmarshal([]byte(body), &list); err != nil {
 		t.Fatalf("incidents body: %v", body)
@@ -96,10 +103,39 @@ func contractAssertions(t *testing.T, h http.Handler) {
 	if list.Counts[model.IncidentSucceeded] != 1 || len(list.Incidents) != 1 {
 		t.Fatalf("incidents payload: %s", body)
 	}
+	inc := list.Incidents[0]
+	if inc.ID != "inc-hx-1" || inc.Status != "succeeded" || inc.RuleID != "disk_full" ||
+		inc.SourceID != "src" || inc.Severity != "P2" || inc.LastSeenMS <= 0 {
+		t.Fatalf("incident DTO fields wrong (snake_case required): %+v body=%s", inc, body)
+	}
+	// 旧 Go 字段名不得再泄漏到响应
+	for _, leaked := range []string{`"ID"`, `"LastSeenMS"`, `"RuleID"`, `"SourceID"`, `"SchemaVersion"`} {
+		if strings.Contains(body, leaked) {
+			t.Fatalf("Go field name leaked %s: %s", leaked, body)
+		}
+	}
 
 	code, body = do(t, h, "GET", "/api/incident/inc-hx-1", "")
 	if code != 200 || !strings.Contains(body, "磁盘写满") || !strings.Contains(body, "start_line") {
 		t.Fatalf("incident detail: %d %s", code, body)
+	}
+	var detail struct {
+		Incident struct {
+			ID     string `json:"id"`
+			RuleID string `json:"rule_id"`
+		} `json:"incident"`
+		Report struct {
+			Summary string `json:"summary"`
+		} `json:"report"`
+		Approvals []struct {
+			ActionIndex int64 `json:"action_index"`
+		} `json:"approvals"`
+	}
+	if err := json.Unmarshal([]byte(body), &detail); err != nil {
+		t.Fatalf("detail body: %v", body)
+	}
+	if detail.Incident.ID != "inc-hx-1" || detail.Incident.RuleID != "disk_full" || detail.Report.Summary != "磁盘写满" {
+		t.Fatalf("detail DTO fields wrong: %+v", detail)
 	}
 	code, body = do(t, h, "GET", "/api/incident/no-such", "")
 	if code != 404 {

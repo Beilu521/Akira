@@ -76,7 +76,7 @@ func (d *Dashboard) listIncidents(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	writeJSON(w, map[string]any{"counts": counts, "incidents": recent})
+	writeJSON(w, map[string]any{"counts": counts, "incidents": PublicIncidents(recent)})
 }
 
 // getIncident 事件详情:事件 + 最新报告 + 审批。
@@ -95,7 +95,7 @@ func (d *Dashboard) listJobs(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	writeJSON(w, map[string]any{"jobs": jobs})
+	writeJSON(w, map[string]any{"jobs": PublicJobs(jobs)})
 }
 
 func (d *Dashboard) listNotifications(w http.ResponseWriter, r *http.Request) {
@@ -104,7 +104,7 @@ func (d *Dashboard) listNotifications(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	writeJSON(w, map[string]any{"notifications": notices})
+	writeJSON(w, map[string]any{"notifications": PublicNotifications(notices)})
 }
 
 func (d *Dashboard) listApprovals(w http.ResponseWriter, r *http.Request) {
@@ -113,7 +113,7 @@ func (d *Dashboard) listApprovals(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	writeJSON(w, map[string]any{"approvals": approvals})
+	writeJSON(w, map[string]any{"approvals": PublicApprovals(approvals)})
 }
 
 // approve POST /api/approve {"incident_id","action_index","approver","note"}
