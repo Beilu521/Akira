@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -65,29 +66,91 @@ func (s *EvidenceService) Load(snapshotID string) (*evidence.Set, error) {
 	return evidence.LoadSet(s.Root, snapshotID)
 }
 
-// CleanupOrphans 回收孤立快照:未被任何任务引用且修改时间早于保留期的 evs-* 目录。
-// 仍被任务或报告引用的快照不删除。
-func (s *EvidenceService) CleanupOrphans(inUse map[string]bool, olderThan time.Duration) int {
+// OrphanInfo 描述一个可回收快照(B04):先预览再删除,失败原因可追溯。
+type OrphanInfo struct {
+	ID      string
+	Bytes   int64
+	ModTime time.Time
+}
+
+// PreviewOrphans 只列出"未被任务引用且早于保留期"的快照,不删除。
+func (s *EvidenceService) PreviewOrphans(inUse map[string]bool, olderThan time.Duration) []OrphanInfo {
 	entries, err := os.ReadDir(s.Root)
 	if err != nil {
-		return 0 // 根目录尚不存在 = 没有孤立快照
+		return nil // 根目录尚不存在 = 没有孤立快照
 	}
-	removed := 0
 	cutoff := time.Now().Add(-olderThan)
+	var out []OrphanInfo
 	for _, e := range entries {
-		if !e.IsDir() || !strings.HasPrefix(e.Name(), "evs-") {
-			continue
-		}
-		if inUse[e.Name()] {
+		if !e.IsDir() || !strings.HasPrefix(e.Name(), "evs-") || inUse[e.Name()] {
 			continue
 		}
 		info, err := e.Info()
 		if err != nil || info.ModTime().After(cutoff) {
 			continue
 		}
-		if err := os.RemoveAll(filepath.Join(s.Root, e.Name())); err == nil {
-			removed++
+		out = append(out, OrphanInfo{ID: e.Name(), Bytes: dirSize(filepath.Join(s.Root, e.Name())), ModTime: info.ModTime()})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ModTime.Before(out[j].ModTime) }) // 最旧优先
+	return out
+}
+
+// ReclaimOrphans 按预览列表删除并返回每个快照的删除结果(错误不静默丢失)。
+func (s *EvidenceService) ReclaimOrphans(list []OrphanInfo) (removed int, freed int64, errs []string) {
+	for _, o := range list {
+		if err := os.RemoveAll(filepath.Join(s.Root, o.ID)); err != nil {
+			errs = append(errs, fmt.Sprintf("%s: %v", o.ID, err))
+			continue
+		}
+		removed++
+		freed += o.Bytes
+	}
+	return removed, freed, errs
+}
+
+// ReclaimToQuota 按容量高水位回收:总量超过 maxBytes 时,从最旧的可回收快照开始删,
+// 直到降到水位内或没有可回收项。返回删除数/释放字节/失败原因。
+func (s *EvidenceService) ReclaimToQuota(inUse map[string]bool, maxBytes int64) (int, int64, []string) {
+	list := s.PreviewOrphans(inUse, 0) // 配额回收不受保留期限制,但受 inUse 保护
+	if len(list) == 0 {
+		return 0, 0, nil
+	}
+	total := int64(0)
+	if entries, err := os.ReadDir(s.Root); err == nil {
+		for _, e := range entries {
+			if e.IsDir() && strings.HasPrefix(e.Name(), "evs-") {
+				total += dirSize(filepath.Join(s.Root, e.Name()))
+			}
 		}
 	}
+	if total <= maxBytes {
+		return 0, 0, nil
+	}
+	var plan []OrphanInfo
+	for _, o := range list {
+		if total <= maxBytes {
+			break
+		}
+		plan = append(plan, o)
+		total -= o.Bytes
+	}
+	return s.ReclaimOrphans(plan)
+}
+
+// CleanupOrphans 保留兼容入口:预览保留期快照后删除,返回成功删除数。
+func (s *EvidenceService) CleanupOrphans(inUse map[string]bool, olderThan time.Duration) int {
+	removed, _, _ := s.ReclaimOrphans(s.PreviewOrphans(inUse, olderThan))
 	return removed
+}
+
+// dirSize 递归统计目录字节数(回收规划用;读失败忽略该项)。
+func dirSize(path string) int64 {
+	var total int64
+	filepath.Walk(path, func(_ string, info os.FileInfo, err error) error {
+		if err == nil && !info.IsDir() {
+			total += info.Size()
+		}
+		return nil
+	})
+	return total
 }
