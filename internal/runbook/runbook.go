@@ -136,3 +136,50 @@ func buildDefaults() {
 		}
 	}
 }
+
+// Validate 运行前校验 Runbook 语料(C03):重复 ID、缺必填、非法白名单动作、
+// 非法 pattern 与坏 evidence 正则都返回明确问题,不进入运行时才发现。
+// 纯知识条目(无 Steps)合法,但必须有 Title 或 Guidance 之一。
+func Validate(rbs []*Runbook) []string {
+	var issues []string
+	seen := map[string]bool{}
+	for i, rb := range rbs {
+		if rb == nil {
+			issues = append(issues, fmt.Sprintf("runbook[%d] 为 nil", i))
+			continue
+		}
+		if rb.ID == "" {
+			issues = append(issues, fmt.Sprintf("runbook[%d] 缺少 ID", i))
+		} else if seen[rb.ID] {
+			issues = append(issues, fmt.Sprintf("runbook ID 重复: %s", rb.ID))
+		}
+		seen[rb.ID] = true
+		if rb.Title == "" {
+			issues = append(issues, fmt.Sprintf("runbook %s 缺少 Title", rb.ID))
+		}
+		if len(rb.Steps) == 0 && rb.Guidance == "" {
+			issues = append(issues, fmt.Sprintf("runbook %s 既无 Steps 也无 Guidance", rb.ID))
+		}
+		for j, s := range rb.Steps {
+			if s.Name == "" {
+				issues = append(issues, fmt.Sprintf("runbook %s step %d 缺少 Name", rb.ID, j))
+			}
+			switch s.Action {
+			case model.ActionSearchLines, model.ActionTailLines, model.ActionCountLines, model.ActionListEvidence:
+			default:
+				issues = append(issues, fmt.Sprintf("runbook %s step %d 非法动作: %q", rb.ID, j, s.Action))
+			}
+			if s.Pattern != "" {
+				if err := model.ValidatePattern(s.Pattern); err != nil {
+					issues = append(issues, fmt.Sprintf("runbook %s step %d pattern 非法: %v", rb.ID, j, err))
+				}
+			}
+			if s.Evidence != "" {
+				if _, err := regexp.Compile(s.Evidence); err != nil {
+					issues = append(issues, fmt.Sprintf("runbook %s step %d evidence 正则非法: %v", rb.ID, j, err))
+				}
+			}
+		}
+	}
+	return issues
+}
