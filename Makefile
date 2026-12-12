@@ -2,7 +2,10 @@ APP      := akira
 VERSION  ?= dev
 LDFLAGS  := -ldflags "-X main.version=$(VERSION)"
 
-.PHONY: build build-windows build-linux build-darwin release test race cover vet fmt fuzz run-demo clean
+.PHONY: build build-windows build-linux build-darwin release test race cover vet fmt fuzz run-demo quickstart clean
+
+quickstart: ## 一行命令拉起离线平台(零配置/零依赖,自带演示日志)
+	go run ./cmd/akira quickstart
 
 build: ## 编译当前平台
 	go build $(LDFLAGS) -o bin/$(APP) ./cmd/akira

@@ -42,6 +42,13 @@ var (
 )
 
 func main() {
+	if err := newRootCommand().Execute(); err != nil {
+		os.Exit(1)
+	}
+}
+
+// newRootCommand 构造根命令:main 与测试共用,保证命令注册(含 quickstart)可被单测锁定。
+func newRootCommand() *cobra.Command {
 	root := &cobra.Command{
 		Use:   "akira",
 		Short: "Akira - 本地日志智能监控 Agent(计划书全功能参考实现)",
@@ -76,10 +83,8 @@ func main() {
 	root.PersistentPreRun = func(cmd *cobra.Command, args []string) {
 		setupLogger()
 	}
-	root.AddCommand(demoCmd(), watchCmd(), analyzeCmd(), historyCmd(), costCmd(), evalCmd(), evalLoghubCmd(), evalRetrievalCmd(), diagnoseCmd(), startCmd(), stopCmd(), statusCmd(), approveCmd(), approvalsCmd(), trayCmd(), serveCmd(), mcpCmd(), initCmd(), versionCmd())
-	if err := root.Execute(); err != nil {
-		os.Exit(1)
-	}
+	root.AddCommand(demoCmd(), watchCmd(), analyzeCmd(), historyCmd(), costCmd(), evalCmd(), evalLoghubCmd(), evalRetrievalCmd(), diagnoseCmd(), startCmd(), stopCmd(), statusCmd(), approveCmd(), approvalsCmd(), trayCmd(), serveCmd(), mcpCmd(), initCmd(), versionCmd(), quickstartCmd())
+	return root
 }
 
 // setupLogger 配置 log/slog(标准库结构化日志):

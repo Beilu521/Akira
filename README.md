@@ -65,10 +65,31 @@
 
 ## 🚀 快速开始(3 分钟上手)
 
-### 0. 前置准备
+### ⚡ 一行命令拉起(零配置 / 零依赖 / 离线)
+
+```bash
+go run ./cmd/akira quickstart
+```
+
+就这一条命令,**不需要** Go 以外的任何东西:不装数据库、不装 Docker、不填 API Key、不连网络。
+程序在 `.akira/` 目录自带三类演示日志(磁盘写满 / OOM / 证书过期),启动后把每条事件的
+诊断结论、根因、证据行和修复建议实时打印在终端;往任一日志追加一行就能触发新诊断,`Ctrl+C` 停止。
+
+如果你手上已经有编译好的二进制(见「安装与分发」),那就是真正的单文件一条命令:
+
+```bash
+./akira quickstart          # Windows: akira.exe quickstart
+```
+
+想换工作目录:`akira quickstart --work-dir /path/to/demo`(数据、日志、证据全在里面,删掉目录即可重来)。
+查看历史:`akira status --data-dir .akira/data`;查看某条报告:`akira status --data-dir .akira/data --incident <事件ID>`。
+
+### 0. 前置准备(仅当你想用真实大模型时)
+
+下面「平台链路」和旧链路的进阶玩法才需要:
 
 - [Go](https://go.dev/dl/) 1.26+(没有也行,下面有「下载现成二进制」的替代方案)
-- 一个 OpenAI 兼容的 API Key(**可选** —— 没有请直接看第 3 步的 `--mock`)
+- 一个 OpenAI 兼容的 API Key(**可选** —— `quickstart` 与 `--mock` 全程不需要)
 
 ### 1. 初始化配置
 
@@ -264,6 +285,9 @@ docker build -t akira . && docker run --rm -v /var/log:/logs akira watch /logs/a
 ```
 
 ### 一键 Lite(零网络、无 Docker、离线可跑)
+
+> **最省事的是上面的 `akira quickstart`**:零参数、自带演示日志、终端实时看报告。
+> 下面这段是"自己准备配置文件和日志"的手动版,适合要自定义监控目标时使用。
 
 ```bash
 go build -o akira ./cmd/akira

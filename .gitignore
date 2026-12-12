@@ -1,2 +1,7 @@
 ﻿
 configs/data/
+.akira/
+.akira-*/
+akira.exe
+bin/
+dist/
