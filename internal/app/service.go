@@ -32,6 +32,32 @@ func (s *PlatformService) IncidentList(limit int) ([]*model.Incident, error) {
 	return s.store.RecentIncidents(limit)
 }
 
+// IncidentListFiltered 按状态/级别/规则筛选事件(C08),保持 storage 的稳定排序
+// (recent 按 last_seen 倒序),筛选在已排序结果上做,不破坏顺序。空条件 = 不过滤。
+func (s *PlatformService) IncidentListFiltered(limit int, status, severity, ruleID string) ([]IncidentDTO, error) {
+	incidents, err := s.store.RecentIncidents(limit * 4) // 多取一些再过滤,避免首页空
+	if err != nil {
+		return nil, err
+	}
+	out := make([]IncidentDTO, 0, limit)
+	for _, inc := range incidents {
+		if status != "" && inc.Status != status {
+			continue
+		}
+		if severity != "" && inc.Severity != severity {
+			continue
+		}
+		if ruleID != "" && inc.RuleID != ruleID {
+			continue
+		}
+		out = append(out, PublicIncident(inc))
+		if len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
+}
+
 // ===== HTTP 边界 DTO(A05) =====
 // 领域模型不带 json tag,直接序列化会泄漏 Go 字段名(ID/LastSeenMS/RuleID),
 // 页面按 id/last_seen_ms/rule_id 读取会拿到空值。DTO 是唯一对外契约,

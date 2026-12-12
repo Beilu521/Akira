@@ -29,6 +29,7 @@ func (d *Dashboard) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/jobs", d.listJobs)
 	mux.HandleFunc("GET /api/notifications", d.listNotifications)
 	mux.HandleFunc("GET /api/approvals", d.listApprovals)
+	mux.HandleFunc("GET /api/export", d.exportIncidents)
 	mux.HandleFunc("POST /api/approve", d.approve)
 }
 
@@ -71,12 +72,13 @@ func (d *Dashboard) listIncidents(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	recent, err := d.svc.IncidentList(limitParam(r, 50, 500))
+	recent, err := d.svc.IncidentListFiltered(limitParam(r, 50, 500),
+		r.URL.Query().Get("status"), r.URL.Query().Get("severity"), r.URL.Query().Get("rule_id"))
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	writeJSON(w, map[string]any{"counts": counts, "incidents": PublicIncidents(recent)})
+	writeJSON(w, map[string]any{"counts": counts, "incidents": recent})
 }
 
 // getIncident 事件详情:事件 + 最新报告 + 审批。
@@ -114,6 +116,22 @@ func (d *Dashboard) listApprovals(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]any{"approvals": PublicApprovals(approvals)})
+}
+
+// exportIncidents 导出脱敏事件视图(C08):只输出 DTO 字段(不含宿主路径/凭据),
+// 浏览器下载为 JSON。报告正文仍走 /api/incident/{id} 的受控读取。
+func (d *Dashboard) exportIncidents(w http.ResponseWriter, r *http.Request) {
+	list, err := d.svc.IncidentListFiltered(limitParam(r, 100, 1000),
+		r.URL.Query().Get("status"), r.URL.Query().Get("severity"), r.URL.Query().Get("rule_id"))
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="akira-incidents.json"`)
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(map[string]any{"incidents": list})
 }
 
 // approve POST /api/approve {"incident_id","action_index","approver","note"}

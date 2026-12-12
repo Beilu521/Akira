@@ -43,12 +43,13 @@ func New(svc *app.PlatformService, token string) *gin.Engine {
 				c.JSON(500, gin.H{"error": err.Error()})
 				return
 			}
-			recent, err := svc.IncidentList(limitParam(c, 50, 500))
+			recent, err := svc.IncidentListFiltered(limitParam(c, 50, 500),
+				c.Query("status"), c.Query("severity"), c.Query("rule_id"))
 			if err != nil {
 				c.JSON(500, gin.H{"error": err.Error()})
 				return
 			}
-			c.JSON(200, gin.H{"counts": counts, "incidents": app.PublicIncidents(recent)})
+			c.JSON(200, gin.H{"counts": counts, "incidents": recent})
 		})
 		api.GET("/incident/:id", func(c *gin.Context) {
 			detail, err := svc.Incident(c.Param("id"))
@@ -73,6 +74,16 @@ func New(svc *app.PlatformService, token string) *gin.Engine {
 				return
 			}
 			c.JSON(200, gin.H{"notifications": app.PublicNotifications(notices)})
+		})
+		api.GET("/export", func(c *gin.Context) {
+			list, err := svc.IncidentListFiltered(limitParam(c, 100, 1000),
+				c.Query("status"), c.Query("severity"), c.Query("rule_id"))
+			if err != nil {
+				c.JSON(500, gin.H{"error": err.Error()})
+				return
+			}
+			c.Header("Content-Disposition", `attachment; filename="akira-incidents.json"`)
+			c.JSON(200, gin.H{"incidents": list})
 		})
 		api.GET("/approvals", func(c *gin.Context) {
 			approvals, err := svc.ApprovalList(c.Query("incident_id"), limitParam(c, 50, 500))
