@@ -29,7 +29,7 @@ func IsK8sSource(sourceID string) bool { return k8sSourcePattern.MatchString(sou
 
 // CaptureForSource 发布快照。recent 是该来源最近收集的文本行(仅 K8s 来源使用);
 // 返回的 cleanup 供"快照未被任务使用"时立即回收。
-func (s *EvidenceService) CaptureForSource(sourceID string, recent []string) (*evidence.Set, func(), error) {
+func (s *EvidenceService) CaptureForSource(sourceID string, recent []string, anchorLine ...int64) (*evidence.Set, func(), error) {
 	cleanup := func() {}
 	if IsK8sSource(sourceID) {
 		text := strings.Join(recent, "\n")
@@ -46,7 +46,16 @@ func (s *EvidenceService) CaptureForSource(sourceID string, recent []string) (*e
 	// 本地文件来源:sourceID 即文件路径
 	set, err := evidence.CaptureSet(sourceID, s.Root)
 	if err != nil {
-		return nil, cleanup, fmt.Errorf("发布文件证据快照失败: %w", err)
+		// A07:超过整文件上限时降级为有界窗口采集,围绕触发行号读取,
+		// 不再直接拒绝大日志;窗口边界与原始位置写入清单 Source 供审计。
+		anchor := int64(0)
+		if len(anchorLine) > 0 {
+			anchor = anchorLine[0]
+		}
+		set, err = evidence.CaptureWindow(sourceID, s.Root, evidence.MaxSnapshotBytes, anchor)
+		if err != nil {
+			return nil, cleanup, fmt.Errorf("发布文件证据快照失败(整文件与窗口均失败): %w", err)
+		}
 	}
 	return set, func() { _ = os.RemoveAll(set.Root) }, nil
 }

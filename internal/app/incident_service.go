@@ -81,7 +81,7 @@ func (s *Scheduler) SubmitAlert(a model.Alert, recent []string) (incidentID stri
 	if s.evidence == nil {
 		return "", false, fmt.Errorf("evidence service not configured")
 	}
-	set, cleanup, err := s.evidence.CaptureForSource(a.File, recent)
+	set, cleanup, err := s.evidence.CaptureForSource(a.File, recent, int64(a.LineNo))
 	if err != nil {
 		return "", false, err // 快照发布失败:事件未入库,明确报错(不宣称已接收)
 	}

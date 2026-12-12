@@ -443,6 +443,7 @@ func (r *Runtime) submitLine(path, line string) {
 			Severity:  m.Rule.Severity,
 			Line:      line,
 			File:      path,
+			LineNo:    m.LineNo,
 		}, recent)
 		if err != nil {
 			r.log("[runtime] 事件提交失败(采集暂停风险): rule=%s err=%v", m.Rule.ID, err)
