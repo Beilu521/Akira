@@ -279,6 +279,16 @@ func (s *Scheduler) execute(ctx context.Context, job *model.Job) {
 			return
 		}
 		metrics.PlatformIncidentsTotal.WithLabelValues(status).Inc()
+		if status == "retry_wait" {
+			// B07:高基数错误码不进指标,归到有限类别
+			kind := "other"
+			if strings.HasPrefix(code, "llm_") {
+				kind = "llm"
+			} else if strings.HasPrefix(code, "runner_") {
+				kind = "runner"
+			}
+			metrics.PlatformRetriesTotal.WithLabelValues(kind).Inc()
+		}
 		if status == "failed" {
 			s.notifyTerminal(job, "failed", fmt.Sprintf(`{"status":"failed","error_code":%q}`, code))
 		}
@@ -324,6 +334,7 @@ func (s *Scheduler) execute(ctx context.Context, job *model.Job) {
 func (s *Scheduler) recordMetrics(result string, m *diagnosis.Metrics, dur time.Duration) {
 	metrics.PlatformDiagnosisDuration.WithLabelValues(s.cfg.Mode, result).Observe(dur.Seconds())
 	metrics.PlatformLLMCallsTotal.WithLabelValues(s.cfg.Mode).Add(float64(m.LLMCalls.Load()))
+	metrics.PlatformToolCallsTotal.WithLabelValues(s.cfg.Mode).Add(float64(m.ToolCalls.Load()))
 	metrics.PlatformIncidentsTotal.WithLabelValues(result).Inc()
 }
 

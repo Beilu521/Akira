@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"akira-reference/internal/evidence"
+	"akira-reference/internal/metrics"
 )
 
 // EvidenceService 持有快照根目录(data/evidence)。
@@ -104,6 +105,9 @@ func (s *EvidenceService) ReclaimOrphans(list []OrphanInfo) (removed int, freed 
 		}
 		removed++
 		freed += o.Bytes
+	}
+	if freed > 0 {
+		metrics.PlatformSnapshotReclaimBytes.Add(float64(freed))
 	}
 	return removed, freed, errs
 }

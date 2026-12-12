@@ -69,6 +69,36 @@ func (r *Runtime) log(format string, args ...any) {
 // LLMMode 返回实际生效的 LLM 模式描述(验收:Lite 有凭据仍为 mock)。
 func (r *Runtime) LLMMode() string { return r.llmMode }
 
+// Health 区分"进程活跃"与"依赖就绪"(B07):进程在内存中即 Alive,
+// DB/证据目录是独立就绪信号,不把二者混成一个布尔值。
+type Health struct {
+	Alive         bool
+	DBReady       bool
+	EvidenceReady bool
+	Detail        string
+}
+
+// CheckHealth 探测依赖就绪;不修改运行态,可在任意时刻调用。
+func (r *Runtime) CheckHealth() Health {
+	h := Health{Alive: r != nil}
+	if r == nil {
+		h.Detail = "nil runtime"
+		return h
+	}
+	if _, err := r.store.CountIncidentsByStatus(); err == nil {
+		h.DBReady = true
+	} else {
+		h.Detail = "db not ready"
+	}
+	st, err := os.Stat(filepath.Join(r.cfg.DataDir(), "evidence"))
+	if err == nil && st.IsDir() {
+		h.EvidenceReady = true
+	} else if h.Detail == "" {
+		h.Detail = "evidence dir not ready"
+	}
+	return h
+}
+
 // StartRuntime 按 §6.2 启动序列装配运行时;任一必需组件失败按逆序释放并返回错误。
 func StartRuntime(cfg *Config, creds Credentials, opts ...RuntimeOption) (*Runtime, error) {
 	// 不改调用方传入的 *Config(同数据目录二次启动会并发读同一 cfg,直接改写是数据竞争);

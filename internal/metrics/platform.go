@@ -34,4 +34,36 @@ var (
 		Name: "akira_platform_evidence_snapshot_bytes_total",
 		Help: "采集的证据快照累计字节数",
 	})
+
+	// B07:以下指标标签均为有限枚举,高基数 ID 留在受控日志,不进指标。
+
+	// PlatformToolCallsTotal 白名单取证工具调用次数(按模式)
+	PlatformToolCallsTotal = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "akira_platform_tool_calls_total",
+		Help: "白名单取证工具调用次数",
+	}, []string{"mode"})
+
+	// PlatformRetriesTotal 调度重试次数(按错误类别:runner/llm/other,有限标签)
+	PlatformRetriesTotal = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "akira_platform_retries_total",
+		Help: "调度重试次数(按有限错误类别)",
+	}, []string{"kind"})
+
+	// PlatformNotificationsTotal 通知终态计数(按 status 有限枚举)
+	PlatformNotificationsTotal = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "akira_platform_notifications_total",
+		Help: "通知终态计数(pending/sent/failed/suppressed)",
+	}, []string{"status"})
+
+	// PlatformSnapshotReclaimBytes 快照回收释放字节数
+	PlatformSnapshotReclaimBytes = promauto.NewCounter(prometheus.CounterOpts{
+		Name: "akira_platform_snapshot_reclaim_bytes_total",
+		Help: "快照回收释放的字节数",
+	})
+
+	// PlatformContainerCleanupTotal 容器清理结果(按有限类别:ok/failed/skipped)
+	PlatformContainerCleanupTotal = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "akira_platform_container_cleanup_total",
+		Help: "容器清理结果计数",
+	}, []string{"result"})
 )

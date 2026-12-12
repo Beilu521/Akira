@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"akira-reference/internal/metrics"
 )
 
 // DockerExecutor 通过 docker run 一次性容器执行;MaxOut 为每路输出流式硬上限。
@@ -131,7 +133,16 @@ func (d DockerExecutor) cleanupFor(runner string) func(container, taskID string)
 		cleanup = CleanupContainer
 	}
 	return func(container, taskID string) error {
-		return cleanup(runner, container, taskID)
+		err := cleanup(runner, container, taskID)
+		// B07:清理结果计数(有限标签),不把容器名/任务 ID 等高基数信息放进指标
+		result := "ok"
+		if err != nil {
+			result = "failed"
+		} else if cleanup == nil {
+			result = "skipped"
+		}
+		metrics.PlatformContainerCleanupTotal.WithLabelValues(result).Inc()
+		return err
 	}
 }
 

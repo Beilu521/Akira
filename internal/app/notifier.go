@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"time"
 
+	"akira-reference/internal/metrics"
 	"akira-reference/internal/storage"
 )
 
@@ -92,6 +93,15 @@ func (n *Notifier) drain(ctx context.Context) {
 	}
 }
 
+// finishNotice 写回终态并打点(B07);写回失败只记日志,不影响主诊断。
+func (n *Notifier) finishNotice(id int64, status, errMsg string) error {
+	err := n.store.FinishNotification(id, status, errMsg)
+	if err == nil {
+		metrics.PlatformNotificationsTotal.WithLabelValues(status).Inc()
+	}
+	return err
+}
+
 // failNotice 按错误可分性决定重试或终态(B06):暂时错误带退避重试,永久错误直接 failed。
 func (n *Notifier) failNotice(notice *storage.Notification, errMsg string, retryable bool) {
 	if retryable {
@@ -102,7 +112,7 @@ func (n *Notifier) failNotice(notice *storage.Notification, errMsg string, retry
 		}
 		return
 	}
-	if err := n.store.FinishNotification(notice.ID, storage.NotifyFailed, errMsg); err != nil {
+	if err := n.finishNotice(notice.ID, storage.NotifyFailed, errMsg); err != nil {
 		n.log("[notifier] 通知 %d 失败写回失败: %v", notice.ID, err)
 	}
 }
@@ -111,7 +121,7 @@ func (n *Notifier) failNotice(notice *storage.Notification, errMsg string, retry
 func (n *Notifier) deliver(ctx context.Context, notice *storage.Notification) {
 	if n.cfg.WebhookURL == "" {
 		// Lite 硬策略:无外部通知渠道,只记录,绝不外呼
-		if err := n.store.FinishNotification(notice.ID, storage.NotifySuppressed, "no channel configured (lite/off)"); err != nil {
+		if err := n.finishNotice(notice.ID, storage.NotifySuppressed, "no channel configured (lite/off)"); err != nil {
 			n.log("[notifier] 通知 %d 写回失败: %v", notice.ID, err)
 		}
 		return
@@ -143,7 +153,7 @@ func (n *Notifier) deliver(ctx context.Context, notice *storage.Notification) {
 		n.failNotice(notice, errMsg, retryable) // 4xx 永久失败,429/5xx 重试
 		return
 	}
-	if err := n.store.FinishNotification(notice.ID, storage.NotifySent, ""); err != nil {
+	if err := n.finishNotice(notice.ID, storage.NotifySent, ""); err != nil {
 		n.log("[notifier] 通知 %d 写回失败: %v", notice.ID, err)
 		return
 	}
