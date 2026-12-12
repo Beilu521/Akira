@@ -9,6 +9,7 @@ package executor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -92,13 +93,14 @@ func TestIntegrationSentinelIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer os.Remove(sentinel)
+	// 不回显路径:只让 cat 的结果出现;哨兵不可见时应输出 NOT_VISIBLE
 	res, err := intRun(t, DockerExecutor{}, set, 30*time.Second,
-		"sh -c 'ls /evidence; ls /; cat /sentinel-secret.txt 2>&1 || true'")
+		"sh -c 'cat /sentinel-secret.txt 2>/dev/null || echo NOT_VISIBLE'")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(res.Stdout, "sentinel-secret") || strings.Contains(res.Stdout, "secret") {
-		t.Fatalf("sentinel visible inside container: %q", res.Stdout)
+	if !strings.Contains(res.Stdout, "NOT_VISIBLE") || strings.Contains(res.Stdout, "secret") {
+		t.Fatalf("sentinel isolation failed: %q", res.Stdout)
 	}
 }
 
@@ -153,9 +155,18 @@ func TestIntegrationMissingImage(t *testing.T) {
 	dockerAvailable(t)
 	set := intSnapshot(t)
 	d := DockerExecutor{}
-	_, err := intRun(t, d, set, 30*time.Second, "echo should-not-run")
+	// 用明确不存在的镜像 + 关闭自动拉取;启动必须失败,不把 echo 当成成功
+	const missingImage = "akira-no-such-image:9.9.9-do-not-pull"
+	argv := append(buildIsolationArgs(set.Root, missingImage, ""), "echo", "should-not-run")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	res, err := d.RunTask(ctx, "int-missing-image-"+fmt.Sprint(time.Now().UnixNano()), argv)
 	if err == nil {
-		t.Fatal("missing image must fail")
+		t.Fatalf("missing image must fail, got %+v", res)
+	}
+	var rf *RunnerFailureError
+	if !errors.As(err, &rf) {
+		t.Fatalf("missing image must be a runner failure, got %T: %v", err, err)
 	}
 }
 
