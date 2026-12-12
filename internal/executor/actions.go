@@ -33,6 +33,8 @@ type EvidenceActionsTool struct {
 	// ledger 记录模型实际读过的证据行(A02):只有返回正文的动作入账,
 	// 截断后的输出先记录再返回,确保未展示行不会被报告引用。
 	ledger *model.ReadLedger
+	// policy 提供容器隔离配置(A03);nil 时回退对 ex 的 ContainerPolicy 断言。
+	policy ContainerPolicy
 	// commandTimeout 单步动作时限(任务7:配置 executor.command_timeout_seconds 真正生效);
 	// 取剩余任务时间与该上限中的较小值。0 = 不额外限时。
 	commandTimeout time.Duration
@@ -41,6 +43,14 @@ type EvidenceActionsTool struct {
 func NewEvidenceActionsTool(ex Executor, resolver EvidenceResolver, root, image string) *EvidenceActionsTool {
 	return &EvidenceActionsTool{ex: ex, resolver: resolver, root: root, image: image, maxOut: 4000,
 		ledger: model.NewReadLedger()}
+}
+
+// NewEvidenceActionsToolWithPolicy 显式注入容器策略(A03):Full 模式由 TaskScopedExecutor
+// 提供,避免类型断言失败导致 CPU 配置回落到默认值。
+func NewEvidenceActionsToolWithPolicy(ex Executor, resolver EvidenceResolver, root, image string, policy ContainerPolicy) *EvidenceActionsTool {
+	t := NewEvidenceActionsTool(ex, resolver, root, image)
+	t.policy = policy
+	return t
 }
 
 // Ledger 返回本任务私有可见行账本(A02),供报告发布门槛校验引用可见性。
@@ -83,10 +93,11 @@ func (t *EvidenceActionsTool) Execute(ctx context.Context, args string) (string,
 	if err != nil {
 		return "", err
 	}
+	// A03:所有动作先生成固定 argv,再统一交给 Native/Docker 适配 ——
+	// list_evidence 与 search/tail/count 走同一容器启动入口,不允许某个分支漏包装。
 	var argv []string
 	switch req.Action {
 	case ActionListEvidence:
-		// 仅本任务清单:root 就是本任务快照集目录,不含其他事件
 		path := t.root
 		if t.image != "" {
 			path = "/evidence" // Full:root 挂载为容器 /evidence
@@ -107,14 +118,16 @@ func (t *EvidenceActionsTool) Execute(ctx context.Context, args string) (string,
 			argvPath = "/evidence/" + rel
 		}
 		argv = BuildActionArgv(req, argvPath)
-		if t.image != "" {
-			// CPU 配额随执行器配置传入(有上限,见 policy 校验)
-			cpus := DefaultCPUs
-			if d, ok := t.ex.(DockerExecutor); ok && d.CPUs != "" {
-				cpus = d.CPUs
-			}
-			argv = DockerActionArgs(t.image, t.root, cpus, argv)
+	}
+	// 容器包装对所有动作一致执行(含 list_evidence)。
+	if t.image != "" {
+		cpus := DefaultCPUs
+		if t.policy != nil {
+			cpus = t.policy.ContainerCPUs()
+		} else if p, ok := t.ex.(ContainerPolicy); ok {
+			cpus = p.ContainerCPUs()
 		}
+		argv = DockerActionArgs(t.image, t.root, cpus, argv)
 	}
 	actCtx := ctx
 	if t.commandTimeout > 0 {

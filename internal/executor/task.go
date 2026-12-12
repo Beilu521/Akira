@@ -22,6 +22,20 @@ func NewTaskScopedExecutor(d DockerExecutor, jobID string, attempt int64) *TaskS
 	}
 }
 
+// ContainerCPUs 暴露本执行器实际生效的 CPU 配额(A03):
+// 工具据此生成固定的容器启动参数,不再依赖对 executor 具体类型的脆弱断言。
+func (t *TaskScopedExecutor) ContainerCPUs() string {
+	if t == nil || t.d.CPUs == "" {
+		return DefaultCPUs
+	}
+	return t.d.CPUs
+}
+
+// ContainerPolicy 是所有需要容器包装的执行器都应实现的策略出口(A03)。
+type ContainerPolicy interface {
+	ContainerCPUs() string
+}
+
 func (t *TaskScopedExecutor) Run(ctx context.Context, argv []string) (string, error) {
 	step := t.seq.Add(1)
 	res, err := t.d.RunTask(ctx, fmt.Sprintf("%s-s%d", t.taskID, step), argv)

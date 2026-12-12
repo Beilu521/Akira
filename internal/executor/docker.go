@@ -29,6 +29,14 @@ type DockerExecutor struct {
 // DefaultCPUs 默认 CPU 配额(保守固定值;不等于虚拟机隔离)。
 const DefaultCPUs = "0.5"
 
+// ContainerCPUs 实现 ContainerPolicy:暴露实际生效的 CPU 配额(A03)。
+func (d DockerExecutor) ContainerCPUs() string {
+	if d.CPUs == "" {
+		return DefaultCPUs
+	}
+	return d.CPUs
+}
+
 // ExecResult 是结构化执行结果(手册 §7.10 目标契约)。
 type ExecResult struct {
 	Stdout     string

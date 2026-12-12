@@ -25,7 +25,13 @@ func BuildJobEngine(base *diagnosis.Engine, job model.Job, set *evidence.Set,
 	if exec == nil {
 		return nil, fmt.Errorf("executor 未配置(job %s)", job.ID)
 	}
-	tool := executor.NewEvidenceActionsTool(exec, set, set.Root, image)
+	var tool *executor.EvidenceActionsTool
+	if policy, ok := exec.(executor.ContainerPolicy); ok {
+		// Full:显式注入容器策略,CPU 等非默认配置真实生效(A03)
+		tool = executor.NewEvidenceActionsToolWithPolicy(exec, set, set.Root, image, policy)
+	} else {
+		tool = executor.NewEvidenceActionsTool(exec, set, set.Root, image)
+	}
 	for _, o := range opts {
 		o(tool)
 	}
