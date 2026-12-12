@@ -305,7 +305,7 @@ cp configs/platform.example.yaml configs/platform.yaml
 
 | 命令 | 作用 |
 |------|------|
-| `akira diagnose --alert <file> --exec mock --llm mock` | 单条告警 → 沙箱取证 → JSON 报告(三模式:`--mode react\|workflow\|plan`) |
+| `akira diagnose --alert <file> --exec mock --llm mock` | 独立历史入口:单条告警取证打印报告,不写平台库/事件状态;输出与平台共用报告门槛(证据不足非零退出) |
 | `akira start/stop/status` | 平台实例生命周期(实例锁 + 控制 token) |
 | `akira approve / approvals` | 报告建议动作的审批记账(只记账,不自动执行修复) |
 | `akira tray --data-dir data` | Windows 托盘:状态气泡 + 打开数据目录 |

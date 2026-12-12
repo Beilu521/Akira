@@ -4,12 +4,10 @@ package app
 // 只记录授权事实,不自动执行任何修复动作 —— 执行决策永远在人。
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 
-	"akira-reference/internal/diagnosis"
 	"akira-reference/internal/storage"
 )
 
@@ -22,36 +20,9 @@ func GrantApprovalCLI(dataDir, incidentID string, actionIndex int64, approver, n
 	}
 	defer store.Close()
 
-	inc, err := store.GetIncident(incidentID)
-	if err != nil {
-		return "", err
-	}
-	payload, err := store.LatestReportByIncident(inc.ID)
-	if err != nil {
-		return "", err
-	}
-	if payload == "" {
-		return "", fmt.Errorf("事件 %s 暂无报告,无可审批动作", incidentID)
-	}
-	var rep diagnosis.Report
-	if err := json.Unmarshal([]byte(payload), &rep); err != nil {
-		return "", fmt.Errorf("报告载荷损坏: %w", err)
-	}
-	if actionIndex < 0 || actionIndex >= int64(len(rep.Actions)) {
-		return "", fmt.Errorf("action_index %d 越界(报告共 %d 条动作)", actionIndex, len(rep.Actions))
-	}
-	granted, err := store.HasApproval(inc.ID, actionIndex)
-	if err != nil {
-		return "", err
-	}
-	if granted {
-		return "", fmt.Errorf("动作 #%d 已审批,拒绝重复记账", actionIndex)
-	}
-	actionText := rep.Actions[actionIndex]
-	if err := store.GrantApproval(inc.ID, actionIndex, actionText, approver, note); err != nil {
-		return "", err
-	}
-	return actionText, nil
+	// A08:CLI 与 HTTP 复用同一审批服务 —— 事件/报告存在、schema2 与 schema1
+	// 的兼容读取、重复审批/越界/缺参业务语义全部由服务统一处理。
+	return NewPlatformService(store).Approve(incidentID, actionIndex, approver, note)
 }
 
 // ListApprovalsCLI 查询审批台账(incidentID 为空查全部)。
