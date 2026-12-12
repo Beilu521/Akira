@@ -7,7 +7,6 @@ package app
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -50,7 +49,9 @@ type Scheduler struct {
 	wake  chan struct{}
 	wg    sync.WaitGroup
 	logf  func(format string, args ...any)
-	// validateReport 可选的报告校验器(手册 §8.5):返回非空问题列表 → needs_review
+	// validateReport 旧版可选校验器(手册 §8.5),仅为兼容注入 API 保留。
+	// A01 起新平台任务的发布决策只走 PublishReportForSet 唯一门槛,
+	// 该字段不参与写回,避免"注入了却不生效"或借它重建成功旁路。
 	validateReport func(diagnosis.Report) []string
 	// notifier 可选通知发送器(阶段7):终态事件产生通知流水;nil 时不产生
 	notifier *Notifier
@@ -281,7 +282,6 @@ func (s *Scheduler) execute(ctx context.Context, job *model.Job) {
 		}
 		return
 	}
-	payload, _ := json.Marshal(res.Report)
 	// 任务9:反思台账 —— 评估-反思-下一轮使用的可追溯记录(写失败仅记录,不影响诊断结果)
 	if res.Reflection != nil {
 		if err := s.store.SaveReflection(job.ID, job.Attempt, job.SnapshotID, 1,
@@ -290,53 +290,32 @@ func (s *Scheduler) execute(ctx context.Context, job *model.Job) {
 			s.log("[scheduler] job %s 反思记录写库失败: %v", job.ID, err)
 		}
 	}
-	// 任务5:草稿协议 → 在本任务快照上校验并生成 schema_version=2 报告;
-	// 伪造/越界/空引用 → needs_review(保留有界原文),绝不伪装成功
-	if res.Draft != nil && s.evidence != nil {
-		v2, issues := ValidateReportForSet(*res.Draft, set)
-		if len(issues) > 0 {
-			raw, _ := json.Marshal(map[string]any{"draft": res.Draft, "issues": issues, "raw": res.RawReply})
-			if nerr := s.store.NeedsReviewJob(job.ID, s.owner, job.Attempt, string(raw), strings.Join(issues, "; ")); nerr != nil {
-				s.log("[scheduler] job %s needs_review 写回被拒: %v", job.ID, nerr)
-				return
-			}
-			s.recordMetrics("needs_review", m, dur)
-			s.notifyTerminal(job, "needs_review", string(raw))
-			s.log("[scheduler] job %s needs_review: %s", job.ID, strings.Join(issues, "; "))
+	// A01:唯一发布门槛 —— 合规草稿 + 本任务快照校验通过才写 succeeded;
+	// 自由文本/无效 JSON/旧字符串引用/空引用/耗尽回退/伪造引用一律 needs_review,
+	// 不再存在旧的"无草稿即 schema1 成功"旁路。
+	decision := PublishReportForSet(res, set)
+	validation := decision.Reason
+	if len(decision.Issues) > 0 {
+		validation = decision.Reason + ": " + strings.Join(decision.Issues, "; ")
+	}
+	if !decision.CanPublish {
+		if nerr := s.store.NeedsReviewJob(job.ID, s.owner, job.Attempt, decision.Payload, validation); nerr != nil {
+			s.log("[scheduler] job %s needs_review 写回被拒: %v", job.ID, nerr)
 			return
 		}
-		payload2, _ := json.Marshal(v2)
-		if cerr := s.store.CompleteJob(job.ID, s.owner, job.Attempt, 2, string(payload2)); cerr != nil {
-			s.log("[scheduler] job %s 完成写回被拒(迟到结果): %v", job.ID, cerr)
-			return
-		}
-		s.recordMetrics("succeeded", m, dur)
-		s.notifyTerminal(job, "succeeded", string(payload2))
-		s.log("[scheduler] job %s succeeded mode=%s llm=%d tools=%d steps=%d refs=%d 耗时=%s",
-			job.ID, res.Mode, m.LLMCalls.Load(), m.ToolCalls.Load(), m.Steps.Load(), len(v2.Evidence), dur.Round(time.Millisecond))
+		s.recordMetrics("needs_review", m, dur)
+		s.notifyTerminal(job, "needs_review", decision.Payload)
+		s.log("[scheduler] job %s needs_review: %s", job.ID, validation)
 		return
 	}
-	// 旧格式路径(无草稿协议):可选 validator 兜底
-	if s.validateReport != nil {
-		if issues := s.validateReport(res.Report); len(issues) > 0 {
-			if nerr := s.store.NeedsReviewJob(job.ID, s.owner, job.Attempt, string(payload), strings.Join(issues, "; ")); nerr != nil {
-				s.log("[scheduler] job %s needs_review 写回被拒: %v", job.ID, nerr)
-				return
-			}
-			s.recordMetrics("needs_review", m, dur)
-			s.notifyTerminal(job, "needs_review", string(payload))
-			s.log("[scheduler] job %s needs_review: %s", job.ID, strings.Join(issues, "; "))
-			return
-		}
-	}
-	if cerr := s.store.CompleteJob(job.ID, s.owner, job.Attempt, int64(model.IncidentSchemaVersion), string(payload)); cerr != nil {
+	if cerr := s.store.CompleteJob(job.ID, s.owner, job.Attempt, int64(decision.SchemaVersion), decision.Payload); cerr != nil {
 		s.log("[scheduler] job %s 完成写回被拒(迟到结果): %v", job.ID, cerr)
 		return
 	}
 	s.recordMetrics("succeeded", m, dur)
-	s.notifyTerminal(job, "succeeded", string(payload))
-	s.log("[scheduler] job %s succeeded mode=%s llm=%d tools=%d steps=%d 耗时=%s",
-		job.ID, res.Mode, m.LLMCalls.Load(), m.ToolCalls.Load(), m.Steps.Load(), dur.Round(time.Millisecond))
+	s.notifyTerminal(job, "succeeded", decision.Payload)
+	s.log("[scheduler] job %s succeeded mode=%s llm=%d tools=%d steps=%d refs=%d 耗时=%s",
+		job.ID, res.Mode, m.LLMCalls.Load(), m.ToolCalls.Load(), m.Steps.Load(), decision.RefCount, dur.Round(time.Millisecond))
 }
 
 // recordMetrics 打点:诊断耗时分布、LLM 调用计数、事件终态计数。

@@ -173,3 +173,35 @@ func BoundText(s string, max int) string {
 	}
 	return s
 }
+
+// ClassifyReportFailure 在报告未解析为草稿(Draft==nil)时给出稳定的失败原因码。
+// 仅做结构判定,不接触证据;有界原文由调用方保存。
+func ClassifyReportFailure(raw string) string {
+	if strings.TrimSpace(raw) == "" {
+		return "report_empty"
+	}
+	var probe struct {
+		Summary  string            `json:"summary"`
+		Evidence []json.RawMessage `json:"evidence"`
+	}
+	if err := json.Unmarshal([]byte(extractJSON(raw)), &probe); err != nil {
+		return "report_invalid_json"
+	}
+	if strings.Contains(probe.Summary, "步数用尽") {
+		return "report_steps_exhausted"
+	}
+	if len(probe.Evidence) == 0 {
+		return "report_empty_evidence"
+	}
+	// evidence 有内容但不是"含 id 的对象数组" → 旧字符串引用格式
+	for _, e := range probe.Evidence {
+		var obj map[string]any
+		if json.Unmarshal(e, &obj) != nil {
+			return "report_legacy_evidence"
+		}
+		if _, ok := obj["id"]; !ok {
+			return "report_legacy_evidence"
+		}
+	}
+	return "report_draft_incomplete"
+}

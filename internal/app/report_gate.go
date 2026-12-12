@@ -5,7 +5,9 @@ package app
 // 确定性校验只证明引用真实、属于本任务、格式有效;因果准确性交评估与人工复核。
 
 import (
+	"encoding/json"
 	"fmt"
+	"strings"
 
 	"akira-reference/internal/diagnosis"
 	"akira-reference/internal/evidence"
@@ -36,4 +38,60 @@ func ValidateReportForSet(draft diagnosis.ReportDraft, set *evidence.Set) (diagn
 		issues = append(issues, "报告没有任何有效证据引用")
 	}
 	return diagnosis.NewReportV2(draft, refs), issues
+}
+
+// PublishDecision 是平台任务报告发布的唯一判定结果。
+// 只有 CanPublish=true 才能写 succeeded;其余一律进入 needs_review。
+type PublishDecision struct {
+	CanPublish    bool
+	SchemaVersion int
+	Reason        string // 稳定原因码,写入复核载荷的 reason 字段
+	Issues        []string
+	RefCount      int    // 可发布时通过校验的引用数
+	Payload       string // 可发布时为 schema2 报告;需复核时为有界复核载荷
+}
+
+const reviewRawLimit = 2000
+
+// buildReviewPayload 构造 needs_review 的有界载荷:顶层 status/reason/summary/root_cause
+// 让 API 与页面无需解析嵌套即可显示复核原因;draft/issues/raw 保留有界原文供排查。
+func buildReviewPayload(reason string, issues []string, raw string, draft *diagnosis.ReportDraft) string {
+	summary := "报告未通过校验,需人工复核"
+	rootCause := reason
+	if len(issues) > 0 {
+		rootCause = reason + ": " + strings.Join(issues, "; ")
+	}
+	m := map[string]any{
+		"status":     model.IncidentNeedsReview,
+		"reason":     reason,
+		"summary":    summary,
+		"root_cause": diagnosis.BoundText(rootCause, 500),
+		"issues":     issues,
+		"raw":        diagnosis.BoundText(raw, reviewRawLimit),
+	}
+	if draft != nil {
+		m["draft"] = draft
+	}
+	b, _ := json.Marshal(m)
+	return diagnosis.BoundText(string(b), 4096)
+}
+
+// PublishReportForSet 是平台任务的唯一发布门槛:
+// 草稿缺失(自由文本/旧格式/空引用/耗尽回退)与校验失败一律 needs_review;
+// 只有合规草稿 + 通过当前快照校验的证据才产出 schema_version=2 报告。
+func PublishReportForSet(res diagnosis.Result, set *evidence.Set) PublishDecision {
+	if res.Draft == nil {
+		reason := diagnosis.ClassifyReportFailure(res.RawReply)
+		return PublishDecision{
+			Reason:  reason,
+			Payload: buildReviewPayload(reason, []string{reason}, res.RawReply, nil),
+		}
+	}
+	v2, issues := ValidateReportForSet(*res.Draft, set)
+	if len(issues) > 0 {
+		payload := buildReviewPayload("report_validation_failed", issues, res.RawReply, res.Draft)
+		return PublishDecision{Reason: "report_validation_failed", Payload: payload}
+	}
+	b, _ := json.Marshal(v2)
+	return PublishDecision{CanPublish: true, SchemaVersion: 2, RefCount: len(v2.Evidence), Payload: string(b)}
 }
