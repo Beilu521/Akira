@@ -107,3 +107,19 @@ func TestQuickstartCommandRegistered(t *testing.T) {
 		t.Fatal("quickstart command not registered on root")
 	}
 }
+
+func TestB11EntrypointMatrixRegistered(t *testing.T) {
+	got := map[string]bool{}
+	for _, c := range rootQuickstartCommandsForTest() {
+		got[c] = true
+	}
+	// B11 入口矩阵声明的所有命令都必须在根命令上可发现
+	for _, name := range []string{
+		"quickstart", "start", "stop", "status", "approve", "approvals", "diagnose",
+		"watch", "demo", "analyze", "serve", "mcp", "tray", "init", "version",
+	} {
+		if !got[name] {
+			t.Fatalf("documented entrypoint %q not registered", name)
+		}
+	}
+}
