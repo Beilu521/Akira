@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 
 	"akira-reference/internal/llm"
+	"akira-reference/internal/model"
 	"akira-reference/internal/runbook"
 )
 
@@ -74,6 +75,9 @@ type Engine struct {
 	ResolveEvidence func(target string) (string, error)
 	// Budget 单次诊断调用预算(任务9):所有模式共用,重规划不能绕过。
 	Budget Budget
+	// ReadLedger 本任务"实际读过的证据行"账本(A02):报告引用必须落在其中。
+	// 由 BuildJobEngine 在任务级工具箱创建时注入;nil 表示无账本(独立引擎)。
+	ReadLedger *model.ReadLedger
 }
 
 func (e *Engine) logf(format string, args ...any) {

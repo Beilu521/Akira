@@ -293,7 +293,7 @@ func (s *Scheduler) execute(ctx context.Context, job *model.Job) {
 	// A01:唯一发布门槛 —— 合规草稿 + 本任务快照校验通过才写 succeeded;
 	// 自由文本/无效 JSON/旧字符串引用/空引用/耗尽回退/伪造引用一律 needs_review,
 	// 不再存在旧的"无草稿即 schema1 成功"旁路。
-	decision := PublishReportForSet(res, set)
+	decision := PublishReportForSet(res, set, jobEng.ReadLedger)
 	validation := decision.Reason
 	if len(decision.Issues) > 0 {
 		validation = decision.Reason + ": " + strings.Join(decision.Issues, "; ")

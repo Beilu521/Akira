@@ -76,10 +76,25 @@ func buildReviewPayload(reason string, issues []string, raw string, draft *diagn
 	return diagnosis.BoundText(string(b), 4096)
 }
 
+// ValidateReportForSetWithLedger 在 ValidateReportForSet 之上叠加 A02 可见性约束:
+// 每条引用除属于本快照且摘录可重算外,其正文必须是本任务工具实际返回给模型的行。
+func ValidateReportForSetWithLedger(draft diagnosis.ReportDraft, set *evidence.Set, ledger *model.ReadLedger) (diagnosis.ReportV2, []string) {
+	v2, issues := ValidateReportForSet(draft, set)
+	if ledger == nil {
+		return v2, append(issues, "证据可见性账本缺失")
+	}
+	for i, ref := range v2.Evidence {
+		if !ledger.Covers(ref.Excerpt) {
+			issues = append(issues, fmt.Sprintf("evidence[%d] 引用了模型未读取的行: %s:%d-%d", i, ref.ID, ref.StartLine, ref.EndLine))
+		}
+	}
+	return v2, issues
+}
+
 // PublishReportForSet 是平台任务的唯一发布门槛:
 // 草稿缺失(自由文本/旧格式/空引用/耗尽回退)与校验失败一律 needs_review;
 // 只有合规草稿 + 通过当前快照校验的证据才产出 schema_version=2 报告。
-func PublishReportForSet(res diagnosis.Result, set *evidence.Set) PublishDecision {
+func PublishReportForSet(res diagnosis.Result, set *evidence.Set, ledger ...*model.ReadLedger) PublishDecision {
 	if res.Draft == nil {
 		reason := diagnosis.ClassifyReportFailure(res.RawReply)
 		return PublishDecision{
@@ -87,7 +102,13 @@ func PublishReportForSet(res diagnosis.Result, set *evidence.Set) PublishDecisio
 			Payload: buildReviewPayload(reason, []string{reason}, res.RawReply, nil),
 		}
 	}
-	v2, issues := ValidateReportForSet(*res.Draft, set)
+	var v2 diagnosis.ReportV2
+	var issues []string
+	if len(ledger) > 0 && ledger[0] != nil {
+		v2, issues = ValidateReportForSetWithLedger(*res.Draft, set, ledger[0])
+	} else {
+		v2, issues = ValidateReportForSet(*res.Draft, set)
+	}
 	if len(issues) > 0 {
 		payload := buildReviewPayload("report_validation_failed", issues, res.RawReply, res.Draft)
 		return PublishDecision{Reason: "report_validation_failed", Payload: payload}

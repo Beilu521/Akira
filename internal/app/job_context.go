@@ -40,6 +40,7 @@ func BuildJobEngine(base *diagnosis.Engine, job model.Job, set *evidence.Set,
 		Logf:            base.Logf,
 		ContextNote:     evidenceContextNote(set),
 		ResolveEvidence: func(target string) (string, error) { return resolveTargetID(set, target) },
+		ReadLedger:      tool.Ledger(),
 	}, nil
 }
 

@@ -95,13 +95,24 @@ func (s *SandboxExecTool) buildArgs(command string) []string {
 // ---------- 闸门 3:截断 ----------
 
 // Truncate 首尾保留式截断:保留头部上下文与尾部最新输出,中间打标。
+// max 很小时退化为仅保留尾部前缀,绝不产生负切片(多字节 rune 安全)。
 func Truncate(out string, max int) string {
 	rs := []rune(out)
-	if len(rs) <= max {
+	if max <= 0 || len(rs) <= max {
 		return out
 	}
-	head := max * 2 / 5
-	tail := max - head - 30
-	mark := fmt.Sprintf("\n...[output truncated: %d chars total, kept head %d + tail %d]...\n", len(rs), head, tail)
+	mark := fmt.Sprintf("\n...[output truncated: %d chars total]...\n", len(rs))
+	budget := max - len([]rune(mark))
+	if budget < 1 {
+		budget = 1
+	}
+	head := budget * 2 / 5
+	tail := budget - head
+	if head < 0 {
+		head = 0
+	}
+	if tail < 0 {
+		tail = 0
+	}
 	return string(rs[:head]) + mark + string(rs[len(rs)-tail:])
 }

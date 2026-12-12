@@ -9,6 +9,8 @@ import (
 	"context"
 	"fmt"
 	"time"
+
+	"akira-reference/internal/model"
 )
 
 // EvidenceToolName 是注册进诊断工具箱的工具名。
@@ -28,13 +30,27 @@ type EvidenceActionsTool struct {
 	root     string // 快照集目录(list_evidence 展示用)
 	image    string // Full 模式容器镜像;空表示原生执行
 	maxOut   int
+	// ledger 记录模型实际读过的证据行(A02):只有返回正文的动作入账,
+	// 截断后的输出先记录再返回,确保未展示行不会被报告引用。
+	ledger *model.ReadLedger
 	// commandTimeout 单步动作时限(任务7:配置 executor.command_timeout_seconds 真正生效);
 	// 取剩余任务时间与该上限中的较小值。0 = 不额外限时。
 	commandTimeout time.Duration
 }
 
 func NewEvidenceActionsTool(ex Executor, resolver EvidenceResolver, root, image string) *EvidenceActionsTool {
-	return &EvidenceActionsTool{ex: ex, resolver: resolver, root: root, image: image, maxOut: 4000}
+	return &EvidenceActionsTool{ex: ex, resolver: resolver, root: root, image: image, maxOut: 4000,
+		ledger: model.NewReadLedger()}
+}
+
+// Ledger 返回本任务私有可见行账本(A02),供报告发布门槛校验引用可见性。
+func (t *EvidenceActionsTool) Ledger() *model.ReadLedger { return t.ledger }
+
+// SetMaxOutput 调整单次动作展示输出上限,截断后的文本才进入可见账本。
+func (t *EvidenceActionsTool) SetMaxOutput(n int) {
+	if n > 0 {
+		t.maxOut = n
+	}
 }
 
 // SetCommandTimeout 设置单步动作时限(任务7)。
@@ -111,5 +127,11 @@ func (t *EvidenceActionsTool) Execute(ctx context.Context, args string) (string,
 	if err != nil {
 		return "", fmt.Errorf("evidence action failed: %v", err)
 	}
-	return Truncate(out, t.maxOut), nil
+	shown := Truncate(out, t.maxOut)
+	// A02:只有返回证据正文的动作让对应行"可见";元信息动作不入账,
+	// 且记录的是截断后的最终文本 —— 被截断未展示的行不会被引用。
+	if req.Action == ActionSearchLines || req.Action == ActionTailLines {
+		t.ledger.RecordOutput(shown)
+	}
+	return shown, nil
 }
