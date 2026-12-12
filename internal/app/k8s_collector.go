@@ -21,6 +21,7 @@ type K8sCollectorConfig struct {
 	Namespace    string        // 必填(默认 default)
 	Context      string        // 空 = 当前 context
 	PollInterval time.Duration // 默认 3s
+	SourceID     string        // 来源身份(B10):默认 k8s://<namespace>,多来源同对象名不串案
 }
 
 // K8sCollector 轮询集群事件与 Pod 状态并产出归一化行。
@@ -35,8 +36,14 @@ func NewK8sCollector(cfg K8sCollectorConfig) *K8sCollector {
 	if cfg.KubectlPath == "" {
 		cfg.KubectlPath = "kubectl"
 	}
+	if cfg.Namespace == "" {
+		cfg.Namespace = "default"
+	}
 	if cfg.PollInterval <= 0 {
 		cfg.PollInterval = 3 * time.Second
+	}
+	if cfg.SourceID == "" {
+		cfg.SourceID = "k8s://" + cfg.Namespace
 	}
 	return &K8sCollector{
 		cfg:    cfg,
@@ -138,8 +145,8 @@ func (c *K8sCollector) emitEvents(out string, emit func(string)) {
 	}
 	for _, ev := range list.Items {
 		key := "ev:" + ev.Metadata.Name + "|" + ev.LastTime + "|" + ev.Reason
-		line := fmt.Sprintf("K8S event object=%s type=%s reason=%s count=%d: %s",
-			ev.Metadata.Name, ev.Type, ev.Reason, ev.Count, oneLineText(ev.Message, 200))
+		line := fmt.Sprintf("K8S source=%s object=%s type=%s reason=%s count=%d: %s",
+			c.cfg.SourceID, ev.Metadata.Name, ev.Type, ev.Reason, ev.Count, oneLineText(ev.Message, 200))
 		c.emitOnce(key, line, emit)
 	}
 }
@@ -176,20 +183,20 @@ func (c *K8sCollector) emitPods(out string, emit func(string)) {
 		for _, cs := range pod.Status.ContainerStatuses {
 			if !cs.Ready && cs.State.Waiting.Reason != "" {
 				key := "pod:" + pod.Metadata.Name + "|" + pod.Status.Phase + "|" + cs.State.Waiting.Reason
-				line := fmt.Sprintf("K8S pod=%s phase=%s container waiting reason=%s",
-					pod.Metadata.Name, pod.Status.Phase, cs.State.Waiting.Reason)
+				line := fmt.Sprintf("K8S source=%s pod=%s phase=%s container waiting reason=%s",
+					c.cfg.SourceID, pod.Metadata.Name, pod.Status.Phase, cs.State.Waiting.Reason)
 				c.emitOnce(key, line, emit)
 			}
 			if cs.State.Terminated.Reason != "" && cs.State.Terminated.ExitCode != 0 {
 				key := "pod:" + pod.Metadata.Name + "|" + cs.State.Terminated.Reason
-				line := fmt.Sprintf("K8S pod=%s container terminated reason=%s exitCode=%d",
-					pod.Metadata.Name, cs.State.Terminated.Reason, cs.State.Terminated.ExitCode)
+				line := fmt.Sprintf("K8S source=%s pod=%s container terminated reason=%s exitCode=%d",
+					c.cfg.SourceID, pod.Metadata.Name, cs.State.Terminated.Reason, cs.State.Terminated.ExitCode)
 				c.emitOnce(key, line, emit)
 			}
 		}
 		if pod.Status.Phase == "Failed" {
 			key := "pod:" + pod.Metadata.Name + "|Failed"
-			c.emitOnce(key, fmt.Sprintf("K8S pod=%s phase=Failed reason=%s", pod.Metadata.Name, pod.Status.Reason), emit)
+			c.emitOnce(key, fmt.Sprintf("K8S source=%s pod=%s phase=Failed reason=%s", c.cfg.SourceID, pod.Metadata.Name, pod.Status.Reason), emit)
 		}
 	}
 }

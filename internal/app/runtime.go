@@ -356,13 +356,14 @@ func (r *Runtime) Run(ctx context.Context) error {
 	// K8s 采集(阶段7,可选):kubectl 只读拉取事件/Pod 状态,归一化后进同一检测管线
 	k8sDone := make(chan struct{})
 	if r.cfg.Watch.K8s.Enabled {
+		source := "k8s://" + r.cfg.Watch.K8s.Namespace
 		collector := NewK8sCollector(K8sCollectorConfig{
 			Namespace:    r.cfg.Watch.K8s.Namespace,
 			Context:      r.cfg.Watch.K8s.Context,
 			PollInterval: time.Duration(r.cfg.Watch.K8s.PollIntervalMS) * time.Millisecond,
+			SourceID:     source, // B10:行内来源与快照来源一致
 		})
 		collector.SetLogf(r.logfOf())
-		source := "k8s://" + r.cfg.Watch.K8s.Namespace
 		go func() {
 			defer close(k8sDone)
 			_ = collector.Run(wctx, func(line string) { r.submitLine(source, line) })
