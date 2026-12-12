@@ -16,6 +16,7 @@ import (
 
 	"akira-reference/internal/evidence"
 	"akira-reference/internal/metrics"
+	"akira-reference/internal/storage"
 )
 
 // EvidenceService 持有快照根目录(data/evidence)。
@@ -145,6 +146,56 @@ func (s *EvidenceService) ReclaimToQuota(inUse map[string]bool, maxBytes int64) 
 func (s *EvidenceService) CleanupOrphans(inUse map[string]bool, olderThan time.Duration) int {
 	removed, _, _ := s.ReclaimOrphans(s.PreviewOrphans(inUse, olderThan))
 	return removed
+}
+
+// BackupWorkspace 备份一个实例的数据目录到目标目录(B09):
+// 数据库用 VACUUM INTO 生成一致副本,证据目录整体复制;目标已存在则拒绝覆盖。
+func BackupWorkspace(dataDir, destDir string) error {
+	if _, err := os.Stat(destDir); err == nil {
+		return fmt.Errorf("备份目标已存在,拒绝覆盖: %s", destDir)
+	}
+	if err := os.MkdirAll(destDir, 0o755); err != nil {
+		return fmt.Errorf("创建备份目录失败: %w", err)
+	}
+	srcDB := filepath.Join(dataDir, "akira.db")
+	if lock, err := ReadInstanceLock(dataDir); err == nil && lock.DbPath != "" {
+		srcDB = lock.DbPath
+	}
+	if err := storage.BackupPlatform(srcDB, filepath.Join(destDir, "akira.db")); err != nil {
+		return err
+	}
+	srcEvidence := filepath.Join(dataDir, "evidence")
+	if st, err := os.Stat(srcEvidence); err == nil && st.IsDir() {
+		if err := copyTree(srcEvidence, filepath.Join(destDir, "evidence")); err != nil {
+			return fmt.Errorf("备份证据目录失败: %w", err)
+		}
+	}
+	return nil
+}
+
+// copyTree 递归复制目录(仅常规文件,保持相对路径)。
+func copyTree(src, dst string) error {
+	return filepath.Walk(src, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dst, rel)
+		if info.IsDir() {
+			return os.MkdirAll(target, 0o755)
+		}
+		if !info.Mode().IsRegular() {
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(target, data, info.Mode())
+	})
 }
 
 // dirSize 递归统计目录字节数(回收规划用;读失败忽略该项)。

@@ -3,6 +3,8 @@ package storage
 import (
 	"database/sql"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -238,4 +240,26 @@ func (s *SQLiteStore) AlertCount() (int64, error) {
 		return 0, fmt.Errorf("统计告警总数失败: %w", err)
 	}
 	return n, nil
+}
+
+// BackupPlatform 用 SQLite VACUUM INTO 生成一致的库副本(B09):
+// 在线一致快照,不需要停写;目标文件已存在时拒绝覆盖,避免误删备份。
+func BackupPlatform(srcDB, destDB string) error {
+	src, err := sql.Open("sqlite", srcDB)
+	if err != nil {
+		return fmt.Errorf("打开源库失败: %w", err)
+	}
+	defer src.Close()
+	if _, err := os.Stat(destDB); err == nil {
+		return fmt.Errorf("备份目标已存在,拒绝覆盖: %s", destDB)
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(destDB), 0o755); err != nil {
+		return err
+	}
+	if _, err := src.Exec(`VACUUM INTO ?`, destDB); err != nil {
+		return fmt.Errorf("备份数据库失败: %w", err)
+	}
+	return nil
 }
