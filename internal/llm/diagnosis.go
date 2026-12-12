@@ -14,15 +14,23 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
 // DiagnosisConfig 诊断客户端配置。
 type DiagnosisConfig struct {
-	BaseURL string
-	APIKey  string
-	Model   string
+	BaseURL       string
+	APIKey        string
+	Model         string
+	PromptVersion string // 提示词版本标识(C05):随调用记账,便于对比不同提示词的效果
 }
+
+// MaxDiagResponseBytes 单次响应体硬上限(C05):防止异常模型回包撑爆内存。
+const MaxDiagResponseBytes = 1 << 20 // 1MiB
+
+// ErrResponseTooLarge 表示模型回包超过上限(C05):确定性错误,不重试。
+var ErrResponseTooLarge = errors.New("LLM response too large")
 
 // LLMReply 是一轮诊断对话的产出:要么给最终答案,要么请求一次工具调用。
 type LLMReply struct {
@@ -35,10 +43,14 @@ type LLMReply struct {
 
 // DiagnosisClient 调用 OpenAI 兼容接口,带指数退避重试(5xx/429 重试,4xx 直接失败)。
 type DiagnosisClient struct {
-	cfg     DiagnosisConfig
-	http    *http.Client
-	Backoff time.Duration // 重试退避基数;测试可调小,生产默认 1s
+	cfg      DiagnosisConfig
+	http     *http.Client
+	Backoff  time.Duration // 重试退避基数;测试可调小,生产默认 1s
+	httpReqs atomic.Int64  // 实际 HTTP 请求数(C05):区别于逻辑 Chat 调用数
 }
+
+// HTTPRequests 返回实际发出的 HTTP 请求次数(C05):重试会让它大于逻辑调用数。
+func (r *DiagnosisClient) HTTPRequests() int64 { return r.httpReqs.Load() }
 
 // NewDiagnosisClient 构造诊断用真实客户端。
 func NewDiagnosisClient(cfg DiagnosisConfig) *DiagnosisClient {
@@ -64,6 +76,12 @@ func (r *DiagnosisClient) Chat(ctx context.Context, msgs []Message, tools []Tool
 			return reply, nil
 		}
 		lastErr = err
+		// 确定性错误不重试:超大回包/取消/超时/响应解析失败重试也不会变好
+		if errors.Is(err, ErrResponseTooLarge) || ctx.Err() != nil ||
+			strings.Contains(err.Error(), "read LLM response") ||
+			strings.Contains(err.Error(), "invalid character") {
+			return LLMReply{}, err
+		}
 		var apiErr *APIError
 		if errors.As(err, &apiErr) && !apiErr.Retryable() {
 			return LLMReply{}, err
@@ -98,6 +116,7 @@ func (r *DiagnosisClient) chatOnce(ctx context.Context, msgs []Message, tools []
 	req.Header.Set("Authorization", "Bearer "+r.cfg.APIKey)
 	req.Header.Set("Content-Type", "application/json")
 
+	r.httpReqs.Add(1) // C05:每次实际 HTTP 请求计数(含重试)
 	resp, err := r.http.Do(req)
 	if err != nil {
 		return LLMReply{}, err
@@ -108,8 +127,17 @@ func (r *DiagnosisClient) chatOnce(ctx context.Context, msgs []Message, tools []
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 500))
 		return LLMReply{}, &APIError{StatusCode: resp.StatusCode, Body: string(b)}
 	}
+	// C05:响应体硬上限;超限明确报错,不把异常大包整读进内存
+	limited := io.LimitReader(resp.Body, MaxDiagResponseBytes+1)
+	b, err := io.ReadAll(limited)
+	if err != nil {
+		return LLMReply{}, fmt.Errorf("read LLM response: %w", err)
+	}
+	if len(b) > MaxDiagResponseBytes {
+		return LLMReply{}, fmt.Errorf("%w: >%d bytes", ErrResponseTooLarge, MaxDiagResponseBytes)
+	}
 	var out diagChatResp
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+	if err := json.Unmarshal(b, &out); err != nil {
 		return LLMReply{}, err
 	}
 	if len(out.Choices) == 0 {
