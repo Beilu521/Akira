@@ -7,6 +7,7 @@ on:
   push:
     branches: [develop, main]
   pull_request:
+  workflow_dispatch:
 
 jobs:
   verify:
@@ -64,3 +65,75 @@ jobs:
           /tmp/akira stop --data-dir "$DATA_DIR" | grep -q "已停止"
           /tmp/akira status --data-dir "$DATA_DIR" | grep -q "未运行"
           kill $START_PID 2>/dev/null || true
+
+  # B08:Windows 离线验证(本机 race 需 gcc,CI 用普通 test 覆盖跨平台编译与行为)
+  verify-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: gofmt / vet / build
+        run: |
+          test -z "$(gofmt -l .)"
+          go vet ./...
+          go build ./...
+      - name: go test(Lite 离线)
+        run: go test ./... -count=1
+      - name: 一键 quickstart 冒烟
+        run: |
+          go build -o akira.exe ./cmd/akira
+          rm -rf .akira-ci && ./akira.exe quickstart --work-dir .akira-ci &
+          QS_PID=$!
+          for i in $(seq 1 60); do
+            if ./akira.exe status --data-dir .akira-ci/data 2>/dev/null | grep -q "succeeded"; then break; fi
+            sleep 0.5
+          done
+          ./akira.exe status --data-dir .akira-ci/data | tee status-ci.out
+          grep -q "succeeded" status-ci.out
+          kill $QS_PID 2>/dev/null || true
+
+  # B08:真实 Docker 集成 —— 默认不跑;显式开启时才运行,skip 不计入通过
+  docker-integration:
+    if: vars.RUN_DOCKER_INTEGRATION == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Docker info
+        run: docker version
+      - name: go test -tags=docker_integration
+        run: |
+          # 测试内部在 Docker 不可用时 skip;这里强制要求至少一条真实用例通过
+          go test -tags=docker_integration ./internal/executor -count=1 -v | tee docker-int.out
+          if grep -q "^--- SKIP" docker-int.out; then
+            echo "::warning::Docker 集成用例被跳过,本次不计为通过"
+          fi
+          grep -q "^--- PASS" docker-int.out
+
+  # B08:真实模型评估 —— 手动触发 + 显式费用授权,不进默认 PR 检查
+  real-llm-eval:
+    if: github.event_name == 'workflow_dispatch' && vars.RUN_REAL_LLM == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: 真实模型评估(记录费用/模型/失败)
+        env:
+          OCAGENT_BASE_URL: ${{ secrets.OCAGENT_BASE_URL }}
+          OCAGENT_API_KEY: ${{ secrets.OCAGENT_API_KEY }}
+          OCAGENT_MODEL: ${{ secrets.OCAGENT_MODEL }}
+        run: |
+          go test ./internal/app -run TestPlatformEvaluation -count=1 -v | tee eval.out
+          echo "真实模型评估输出已保存,费用与模型:${OCAGENT_MODEL}"
