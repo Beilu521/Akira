@@ -54,10 +54,11 @@ func (e *Engine) stepRequest(p planStep) (model.ActionRequest, error) {
 
 // planStepResult 记录一个计划步骤的执行结果。
 type planStepResult struct {
-	name    string
-	command string
-	output  string
-	err     string
+	name     string
+	command  string
+	output   string
+	err      string
+	infraErr bool // 运行器/基础设施失败(C01):交调度重试,不做语言反思补证
 }
 
 // runPlan 实现 Plan-Execute-Replan + 反思增强(任务9):
@@ -90,6 +91,10 @@ func (e *Engine) runPlan(ctx context.Context, alert Alert) (Result, *Metrics, er
 		refl := AssessRound(results)
 		if refl == nil {
 			break // 事实已足够,不额外反思
+		}
+		if refl.FailureKind == ReflectInfrastructure {
+			// C01:基础设施失败不反思补证,交调度层按 B03 有限退避重试
+			return Result{}, m, fmt.Errorf("基础设施失败,需调度重试: %s", strings.Join(refl.MissingEvidence, "; "))
 		}
 		if exceeded := budget.exceeded(m.LLMCalls.Load(), m.ToolCalls.Load()); exceeded != "" {
 			return Result{}, m, fmt.Errorf("反思中止:%s", exceeded)
@@ -203,6 +208,11 @@ func (e *Engine) executePlan(ctx context.Context, p plan, m *Metrics) ([]planSte
 		}
 		if err != nil {
 			psr.err = err.Error()
+			// 基础设施失败(Docker/镜像/运行器)不反思补证,交 B03 调度重试;
+			// 证据层错误(未知 ID/无匹配)才进入反思。
+			// 只有 RunnerFailureError 的固定文案才算基础设施失败;
+			// 普通 "docker unavailable" 等运行器外错误仍走反思(B03 会分类处理)
+			psr.infraErr = strings.Contains(psr.err, "sandbox runner failed (exit")
 		}
 		e.logf("  [step] %s -> %s\n", s.Name, oneLine(psr.output))
 		out = append(out, psr)

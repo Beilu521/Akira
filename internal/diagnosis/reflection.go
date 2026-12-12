@@ -22,6 +22,9 @@ const (
 	ReflectEvidenceMissing = "evidence_missing"
 	ReflectNoMatch         = "no_match"
 	ReflectToolError       = "tool_error"
+	// ReflectInfrastructure 表示运行器/基础设施失败(C01):不可通过补证解决,
+	// 不生成语言反思,直接交调度层按 B03 重试。
+	ReflectInfrastructure = "infrastructure"
 )
 
 // MaxReflectionRounds 默认最多一次补充取证(保持任务总 deadline)。
@@ -33,11 +36,15 @@ func AssessRound(results []planStepResult) *Reflection {
 	if len(results) == 0 {
 		return nil
 	}
-	var toolErrs, empty, nonEmpty int
+	var toolErrs, infraErrs, empty, nonEmpty int
 	var avoid []string
 	for _, r := range results {
 		if r.err != "" {
-			toolErrs++
+			if r.infraErr {
+				infraErrs++
+			} else {
+				toolErrs++
+			}
 			avoid = append(avoid, fmt.Sprintf("%s(%s)", r.name, oneLine(r.command)))
 			continue
 		}
@@ -50,6 +57,15 @@ func AssessRound(results []planStepResult) *Reflection {
 	}
 	if nonEmpty > 0 {
 		return nil // 有真实输出:交给合成与引用校验,不额外反思
+	}
+	if infraErrs == len(results) {
+		// 全部是基础设施失败:补证无法解决,不生成语言反思(C01)
+		return &Reflection{
+			FailureKind:     ReflectInfrastructure,
+			MissingEvidence: []string{"运行器/基础设施不可用,证据未采集"},
+			NextChecks:      []string{"交调度层重试,不新增取证动作"},
+			AvoidActions:    avoid,
+		}
 	}
 	if toolErrs == len(results) {
 		return &Reflection{
