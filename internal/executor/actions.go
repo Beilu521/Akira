@@ -141,10 +141,11 @@ func (t *EvidenceActionsTool) Execute(ctx context.Context, args string) (string,
 		return "", fmt.Errorf("evidence action failed: %v", err)
 	}
 	shown := Truncate(out, t.maxOut)
-	// A02:只有返回证据正文的动作让对应行"可见";元信息动作不入账,
-	// 且记录的是截断后的最终文本 —— 被截断未展示的行不会被引用。
+	// A02:账本记录"截断后的原文行"(与快照 excerpt 同口径),供程序化引用校验。
+	// B05:送模型前对正文脱敏(邮箱/IP/凭据),原始字节仍受控保存于快照,不进模型上下文。
 	if req.Action == ActionSearchLines || req.Action == ActionTailLines {
 		t.ledger.RecordOutput(shown)
+		return model.RedactText(shown), nil
 	}
 	return shown, nil
 }

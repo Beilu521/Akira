@@ -124,7 +124,9 @@ func (s *Scheduler) notifyTerminal(job *model.Job, status, payload string) {
 	if s.notifier == nil {
 		return
 	}
-	if _, err := s.store.CreateNotification(job.IncidentID, job.ID, "webhook", payload); err != nil {
+	// B05:外发通知的载荷统一脱敏(邮箱/IP/凭据),原报告与证据留在受控库/快照。
+	safePayload := RedactForModel(payload)
+	if _, err := s.store.CreateNotification(job.IncidentID, job.ID, "webhook", safePayload); err != nil {
 		s.log("[scheduler] 通知创建失败 incident=%s job=%s: %v", job.IncidentID, job.ID, err)
 	}
 }
