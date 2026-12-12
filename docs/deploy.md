@@ -10,9 +10,33 @@
 | **Lite**(默认/硬策略) | 零(有凭据也不外呼) | 无 | 演示、开发机、单机离线闭环 |
 | **Full** | 仅 LLM API(凭据从环境读取) | Docker 按需创建一次性容器 | 真实取证诊断 |
 
-依赖:Go 1.26+ 构建;Full 形态需 Docker 引擎可执行文件。
+依赖:Go 1.26+ 构建(编译期第三方库);打包成单文件二进制后运行时零外部依赖。Full 形态另需 Docker 引擎可执行文件与真实 LLM 凭据。
+
+**模式能力矩阵(A10):**
+
+| 能力 | Lite | Full |
+|------|------|------|
+| LLM | 强制 mock(有凭据也忽略) | mock 或 real(real 缺 BaseURL/Key 时装配期直接报错,不静默降级) |
+| 执行器 | 强制 mock(Native Go 读快照) | mock 或 docker(只读挂载 /evidence,固定隔离参数) |
+| embedding 检索 | 禁止(配置层拒绝) | 可选(需 real 凭据) |
+| 通知 webhook | 禁止(配置层拒绝,只记账不外发) | 可配置外发 |
+| K8s 采集 | 禁止(配置层拒绝) | 可启用(需只读 kubeconfig) |
+| HTTP 控制台 | 禁止 server.enabled(零监听) | 可启用(server.addr + 可选 auth_token) |
+
+配置优先级与校验:`--lite` CLI 标志强制离线,`mode: lite` 单独写在配置里同样触发
+`validateConfig` 拒绝 real/docker/webhook/k8s/embedding 组合;相对路径一律按配置文件目录解析。
+有效模式在启动日志与 `status`(实例锁 lite 标记)中展示,运行时可用 `Runtime.LLMMode()` 读取。
 
 ## 2. 快速开始(Lite,单命令闭环)
+
+最省事的是零配置一键入口(自带演示日志、不写外部配置文件):
+
+```bash
+akira quickstart                 # 或 go run ./cmd/akira quickstart / make quickstart
+akira status --data-dir .akira/data
+```
+
+下面是手动准备配置文件与日志的替代流程(要自定义监控目标时用):
 
 ```bash
 # 1) 构建并准备演示配置
