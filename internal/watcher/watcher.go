@@ -102,8 +102,9 @@ func (w *Watcher) Tail(ctx context.Context, fromStart bool) (<-chan string, erro
 	go func() {
 		defer close(out)
 
-		var offset int64   // 已读到的字节偏移量(轮询的核心状态)
-		var pending string // 半行缓冲:还没等到换行符的尾巴,等下一轮拼上
+		var offset int64        // 已读到的字节偏移量(轮询的核心状态)
+		var pending string      // 半行缓冲:还没等到换行符的尾巴,等下一轮拼上
+		var lastModAt time.Time // 上次读到内容时文件的修改时间(轮转识别用,零额外 IO)
 
 		if !fromStart {
 			if st, err := os.Stat(w.path); err == nil {
@@ -130,12 +131,25 @@ func (w *Watcher) Tail(ctx context.Context, fromStart bool) (<-chan string, erro
 				if err != nil {
 					// 文件暂时不存在:典型是轮转工具刚 rename 旧文件、新文件还没建出来
 					slog.Debug("watcher: stat 失败,等文件回来", "path", w.path, "err", err)
+					lastModAt = time.Time{}
 					if f != nil {
 						f.Close()
 						f = nil
 					}
 					offset = 0 // 文件回来后从头读(tail -F 语义)
 					continue
+				}
+				// B02 轮转识别:rename 后立即重建同名文件时,新文件大小可能 <= 旧 offset,
+				// 且 Windows 下 os.SameFile 会误判为同一文件。用 stat 的修改时间判定:
+				// 已读到末尾(size<=offset)但文件时间变了 → 是新文件,从头读(零额外 IO)。
+				if st.Size() <= offset && !lastModAt.IsZero() && !st.ModTime().Equal(lastModAt) {
+					slog.Debug("watcher: 轮转检测(文件时间变化,疑似重建)", "path", w.path, "oldOffset", offset)
+					offset = 0
+					pending = ""
+					if f != nil {
+						f.Close()
+						f = nil
+					}
 				}
 
 				if f == nil {
@@ -180,6 +194,8 @@ func (w *Watcher) Tail(ctx context.Context, fromStart bool) (<-chan string, erro
 					if !sendLines(ctx, out, lines) {
 						return
 					}
+					// 记录读到内容时的文件时间,供后续"看似到末尾"时识别轮转
+					lastModAt = st.ModTime()
 				}
 				// ReadAt 读满 n==len(buf) 时 err==nil;提前到 EOF 才有 err,这里读的范围
 				// 恰好是 [offset, size),理论上不会提前 EOF,其他错误下一轮重试即可
