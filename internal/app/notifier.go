@@ -20,6 +20,8 @@ type NotifierConfig struct {
 	Timeout        time.Duration // 单次发送超时,默认 10s
 	PollInterval   time.Duration // 待发轮询周期,默认 1s
 	MaxPayloadText int           // 报告摘要截断长度,默认 300
+	MaxAttempts    int64         // 最大投递尝试(B06),默认 3
+	Backoff        time.Duration // 暂时失败退避(B06),默认 1s
 }
 
 // Notifier 是通知消费循环。
@@ -39,6 +41,12 @@ func NewNotifier(store *storage.SQLiteStore, cfg NotifierConfig) *Notifier {
 	}
 	if cfg.MaxPayloadText <= 0 {
 		cfg.MaxPayloadText = 300
+	}
+	if cfg.MaxAttempts <= 0 {
+		cfg.MaxAttempts = 3
+	}
+	if cfg.Backoff <= 0 {
+		cfg.Backoff = time.Second
 	}
 	return &Notifier{
 		store: store,
@@ -84,7 +92,22 @@ func (n *Notifier) drain(ctx context.Context) {
 	}
 }
 
-// deliver 单条通知投递:无发送器 → suppressed;发送成功/失败 → sent/failed。
+// failNotice 按错误可分性决定重试或终态(B06):暂时错误带退避重试,永久错误直接 failed。
+func (n *Notifier) failNotice(notice *storage.Notification, errMsg string, retryable bool) {
+	if retryable {
+		if err := n.store.RetryNotification(notice.ID, errMsg, n.cfg.Backoff, n.cfg.MaxAttempts); err != nil {
+			n.log("[notifier] 通知 %d 重试写回失败: %v", notice.ID, err)
+		} else {
+			n.log("[notifier] 通知 %d 将在退避后重试: %s", notice.ID, errMsg)
+		}
+		return
+	}
+	if err := n.store.FinishNotification(notice.ID, storage.NotifyFailed, errMsg); err != nil {
+		n.log("[notifier] 通知 %d 失败写回失败: %v", notice.ID, err)
+	}
+}
+
+// deliver 单条通知投递:无发送器 → suppressed;发送成功/失败 → sent/failed/退避重试。
 func (n *Notifier) deliver(ctx context.Context, notice *storage.Notification) {
 	if n.cfg.WebhookURL == "" {
 		// Lite 硬策略:无外部通知渠道,只记录,绝不外呼
@@ -99,26 +122,25 @@ func (n *Notifier) deliver(ctx context.Context, notice *storage.Notification) {
 		"payload":     truncateText(notice.Payload, n.cfg.MaxPayloadText),
 	})
 	if err != nil {
-		_ = n.store.FinishNotification(notice.ID, storage.NotifyFailed, err.Error())
+		n.failNotice(notice, err.Error(), false) // 序列化失败是永久错误
 		return
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, n.cfg.WebhookURL, bytes.NewReader(body))
 	if err != nil {
-		_ = n.store.FinishNotification(notice.ID, storage.NotifyFailed, err.Error())
+		n.failNotice(notice, err.Error(), false) // 构造请求失败是永久错误
 		return
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := n.http.Do(req)
 	if err != nil {
-		_ = n.store.FinishNotification(notice.ID, storage.NotifyFailed, err.Error())
-		n.log("[notifier] 通知 %d 发送失败: %v", notice.ID, err)
+		n.failNotice(notice, err.Error(), true) // 网络/超时是暂时错误
 		return
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		errMsg := fmt.Sprintf("webhook returned %d", resp.StatusCode)
-		_ = n.store.FinishNotification(notice.ID, storage.NotifyFailed, errMsg)
-		n.log("[notifier] 通知 %d 被拒: %s", notice.ID, errMsg)
+		retryable := resp.StatusCode == 429 || resp.StatusCode >= 500
+		n.failNotice(notice, errMsg, retryable) // 4xx 永久失败,429/5xx 重试
 		return
 	}
 	if err := n.store.FinishNotification(notice.ID, storage.NotifySent, ""); err != nil {

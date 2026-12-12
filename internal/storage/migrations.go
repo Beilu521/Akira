@@ -128,6 +128,15 @@ var migrations = []migration{
 			`CREATE INDEX IF NOT EXISTS idx_reflections_job ON reflections(job_id, attempt_no)`,
 		},
 	},
+	{
+		version: 5,
+		stmts: []string{
+			// 通知可靠性(B06):有限重试计数与退避时间;稳定幂等键防重复投递
+			`ALTER TABLE notifications ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0`,
+			`ALTER TABLE notifications ADD COLUMN next_retry_ms INTEGER NOT NULL DEFAULT 0`,
+			`CREATE UNIQUE INDEX IF NOT EXISTS idx_notifications_idem ON notifications(incident_id, job_id, payload)`,
+		},
+	},
 }
 
 // applyMigrations 幂等应用全部未执行迁移;每个版本一个事务。

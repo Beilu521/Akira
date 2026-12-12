@@ -13,16 +13,21 @@ import (
 
 // Notification 是一条待发/已发通知记录。
 type Notification struct {
-	ID         int64
-	IncidentID string
-	JobID      string
-	Channel    string
-	Status     string // pending | sent | failed | suppressed
-	Payload    string
-	Error      string
-	CreatedMS  int64
-	SentMS     int64
+	ID          int64
+	IncidentID  string
+	JobID       string
+	Channel     string
+	Status      string // pending | sent | failed | suppressed
+	Payload     string
+	Error       string
+	CreatedMS   int64
+	SentMS      int64
+	Attempts    int64 // 已尝试发送次数(B06)
+	NextRetryMS int64 // 下次可重试时间(退避,B06)
 }
+
+const notificationColumns = `id, incident_id, job_id, channel, status, payload, error,
+	created_ms, sent_ms, attempts, next_retry_ms`
 
 // Approval 是一条人工审批记录。
 type Approval struct {
@@ -52,27 +57,36 @@ const (
 
 // CreateNotification 终态事件产生通知;数据库不可写时返回错误,不静默。
 func (s *SQLiteStore) CreateNotification(incidentID, jobID, channel, payload string) (int64, error) {
-	res, err := s.db.Exec(`INSERT INTO notifications
+	// B06:稳定幂等键(incident_id, job_id, payload)——同一次终态重复提交不产生重复通知。
+	res, err := s.db.Exec(`INSERT OR IGNORE INTO notifications
 		(incident_id, job_id, channel, status, payload, created_ms)
 		VALUES (?,?,?,?,?,?)`,
 		incidentID, jobID, channel, NotifyPending, payload, model.UnixMS(time.Now()))
 	if err != nil {
 		return 0, fmt.Errorf("写通知失败: %w", err)
 	}
-	return res.LastInsertId()
+	id, err := res.LastInsertId()
+	if err != nil || id == 0 {
+		// 幂等命中(已存在同键记录):返回既有 ID,不报错
+		var existing int64
+		if e := s.db.QueryRow(`SELECT id FROM notifications WHERE incident_id=? AND job_id=? AND payload=? ORDER BY id LIMIT 1`,
+			incidentID, jobID, payload).Scan(&existing); e == nil {
+			return existing, nil
+		}
+	}
+	return id, nil
 }
 
-// PendingNotifications 取待发通知(按创建时间序)。
+// PendingNotifications 取到期待发通知(退避未到的跳过),按创建时间序。
 func (s *SQLiteStore) PendingNotifications(limit int) ([]*Notification, error) {
-	return s.queryNotifications(`SELECT id, incident_id, job_id, channel, status, payload, error,
-		created_ms, sent_ms FROM notifications WHERE status = ? ORDER BY created_ms, id LIMIT ?`,
-		NotifyPending, limit)
+	return s.queryNotifications(`SELECT `+notificationColumns+` FROM notifications
+		WHERE status = ? AND next_retry_ms <= ? ORDER BY created_ms, id LIMIT ?`,
+		NotifyPending, model.UnixMS(time.Now()), limit)
 }
 
 // RecentNotifications 最近通知(status 查询用)。
 func (s *SQLiteStore) RecentNotifications(limit int) ([]*Notification, error) {
-	return s.queryNotifications(`SELECT id, incident_id, job_id, channel, status, payload, error,
-		created_ms, sent_ms FROM notifications ORDER BY created_ms DESC, id DESC LIMIT ?`, limit)
+	return s.queryNotifications(`SELECT `+notificationColumns+` FROM notifications ORDER BY created_ms DESC, id DESC LIMIT ?`, limit)
 }
 
 func (s *SQLiteStore) queryNotifications(query string, args ...any) ([]*Notification, error) {
@@ -85,7 +99,7 @@ func (s *SQLiteStore) queryNotifications(query string, args ...any) ([]*Notifica
 	for rows.Next() {
 		n := &Notification{}
 		if err := rows.Scan(&n.ID, &n.IncidentID, &n.JobID, &n.Channel, &n.Status,
-			&n.Payload, &n.Error, &n.CreatedMS, &n.SentMS); err != nil {
+			&n.Payload, &n.Error, &n.CreatedMS, &n.SentMS, &n.Attempts, &n.NextRetryMS); err != nil {
 			return nil, fmt.Errorf("读通知行失败: %w", err)
 		}
 		out = append(out, n)
@@ -104,6 +118,31 @@ func (s *SQLiteStore) FinishNotification(id int64, status, errMsg string) error 
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return fmt.Errorf("notification %d not pending", id)
+	}
+	return nil
+}
+
+// RetryNotification 记录一次失败尝试(B06):未达上限则保持 pending 并设置退避时间,
+// 达到上限则转 failed 终态;最后错误持久化,可审计。
+func (s *SQLiteStore) RetryNotification(id int64, errMsg string, backoff time.Duration, maxAttempts int64) error {
+	var attempts int64
+	if err := s.db.QueryRow(`SELECT attempts FROM notifications WHERE id = ? AND status = ?`, id, NotifyPending).Scan(&attempts); err != nil {
+		return fmt.Errorf("读取通知尝试次数失败: %w", err)
+	}
+	attempts++
+	if attempts >= maxAttempts {
+		if _, err := s.db.Exec(`UPDATE notifications SET attempts = ? WHERE id = ?`, attempts, id); err != nil {
+			return fmt.Errorf("更新通知尝试次数失败: %w", err)
+		}
+		return s.FinishNotification(id, NotifyFailed, fmt.Sprintf("attempts=%d: %s", attempts, errMsg))
+	}
+	_, err := s.db.Exec(`UPDATE notifications
+		SET attempts = ?, error = ?, next_retry_ms = ?
+		WHERE id = ? AND status = ?`,
+		attempts, fmt.Sprintf("attempts=%d: %s", attempts, errMsg),
+		model.UnixMS(time.Now().Add(backoff)), id, NotifyPending)
+	if err != nil {
+		return fmt.Errorf("更新通知重试失败: %w", err)
 	}
 	return nil
 }
