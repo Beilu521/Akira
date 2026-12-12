@@ -46,7 +46,14 @@ type ExecResult struct {
 	Truncated  bool
 	DurationMS int64
 	Container  string // 容器名(带任务 ID,可追溯)
+	// CleanupError 清理失败原因(A04):空表示清理成功/无需清理/容器本就不存在。
+	// 清理失败不改变主执行结果,但必须可追溯,不能静默丢失。
+	CleanupError string
 }
+
+// ErrInspectFailed 表示清理前检查容器身份失败(服务断开/检查命令异常),
+// 与"容器不存在"区分 —— 后者是幂等成功,前者必须留痕(A04)。
+var ErrInspectFailed = errors.New("container inspect failed")
 
 // Run 按 Executor 契约执行 argv(argv[0] 为容器运行时或任意进程):
 // 容器内命令的正常非零退出不报错但标注退出码;运行器层失败标记 RunnerFailureError。
@@ -79,8 +86,9 @@ func (d DockerExecutor) RunTask(ctx context.Context, taskID string, args []strin
 	full := append([]string{runner}, BuildTaskArgs(taskID, container, args)...)
 	start := time.Now()
 	var cleanupOnce sync.Once
+	var cleanupErr error
 	cleanup := func() {
-		cleanupOnce.Do(func() { _ = d.cleanupFor(runner)(container, taskID) })
+		cleanupOnce.Do(func() { cleanupErr = d.cleanupFor(runner)(container, taskID) })
 	}
 	stdout, stderr, err := runOnce(ctx, full, d.MaxOut, cleanup)
 	res := ExecResult{
@@ -89,24 +97,31 @@ func (d DockerExecutor) RunTask(ctx context.Context, taskID string, args []strin
 		DurationMS: time.Since(start).Milliseconds(),
 		Container:  container,
 	}
+	// A04:清理错误必须随结果回传,不能静默丢弃。所有返回路径统一取值。
+	finish := func() ExecResult {
+		if cleanupErr != nil {
+			res.CleanupError = cleanupErr.Error()
+		}
+		return res
+	}
 	if err == nil {
-		return res, nil
+		return finish(), nil
 	}
 	var ee *exec.ExitError
 	if errors.As(err, &ee) {
 		res.ExitCode = ee.ExitCode()
 		if isRunnerFailure(res.ExitCode) {
 			cleanup() // 异常退出也清理,防 --rm 未生效的残留
-			return res, &RunnerFailureError{Code: res.ExitCode}
+			return finish(), &RunnerFailureError{Code: res.ExitCode}
 		}
-		return res, nil // 容器内命令的正常非零退出
+		return finish(), nil // 容器内命令的正常非零退出
 	}
 	cleanup() // 超时/取消/运行时错误 → 主动清理
 	if ctx.Err() != nil {
 		res.TimedOut = ctx.Err() == context.DeadlineExceeded
-		return res, fmt.Errorf("forensic command killed by timeout: %w", ctx.Err())
+		return finish(), fmt.Errorf("forensic command killed by timeout: %w", ctx.Err())
 	}
-	return res, err
+	return finish(), err
 }
 
 // cleanupFor 返回清理函数:测试可注入;默认独立 5s context + label 校验。
@@ -151,7 +166,9 @@ func CleanupContainer(runner, container, taskID string) error {
 		"--format", "{{.State.Running}}:{{index .Config.Labels \"akira.task\"}}", container)
 	out, err := inspect.Output()
 	if err != nil {
-		return nil // inspect 失败 = 容器已不存在,幂等成功
+		// A04:inspect 失败不再一律当作"不存在"。只有明确报"无此容器"才是幂等成功;
+		// 服务断开/检查命令异常返回 ErrInspectFailed,清理必须留痕。
+		return classifyInspectError(err)
 	}
 	if !shouldRemoveContainer(string(out), taskID) {
 		return fmt.Errorf("容器 %s 的任务标签不匹配,拒绝清理(疑似外物)", container)
@@ -159,6 +176,21 @@ func CleanupContainer(runner, container, taskID string) error {
 	rmCtx, rmCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer rmCancel()
 	return exec.CommandContext(rmCtx, runner, "rm", "-f", container).Run()
+}
+
+// classifyInspectError 判定 inspect 失败语义(A04):
+// "No such container"/"not found" → 容器本就不存在,幂等成功(nil);
+// 其余(含超时/服务断开/未知退出)→ ErrInspectFailed,不静默吞掉。
+func classifyInspectError(err error) error {
+	if err == nil {
+		return nil
+	}
+	msg := strings.ToLower(err.Error())
+	if strings.Contains(msg, "no such container") || strings.Contains(msg, "not found") ||
+		strings.Contains(msg, "no such object") {
+		return nil
+	}
+	return fmt.Errorf("%w: %v", ErrInspectFailed, err)
 }
 
 // shouldRemoveContainer 解析 inspect 输出决定是否删除(纯函数,便于单测)。
