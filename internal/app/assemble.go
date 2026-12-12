@@ -108,6 +108,9 @@ func Assemble(o AssembleOptions) (*diagnosis.Engine, string, error) {
 	rbs := runbook.Defaults()
 
 	// 检索器:默认 TF-IDF;开启 embedding 且凭据齐备时升级混合检索(装配期失败直接报错)
+	// C02:检索层 TF-IDF Top-1 22/22 优于词袋 19/22,但端到端(TestEvidencePipelineScenarios)
+	// 用 TF-IDF 时 OOM/cert 场景不再 succeeded —— 检索命中提升未转化为诊断成功。
+	// 按"同一口径的真实收益"保留词袋为默认;TF-IDF 仍可由需要时显式装配。
 	var retriever diagnosis.Retriever = runbook.NewInProcessRetriever(rbs)
 	if o.EmbeddingEnabled {
 		if o.LLMAPIKey == "" || o.LLMBaseURL == "" {
