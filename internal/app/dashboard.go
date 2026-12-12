@@ -172,49 +172,65 @@ button{background:#2d5cd6;border:0;color:#fff;padding:4px 10px;border-radius:4px
 .small{color:#8892a6;font-size:12px}
 </style></head><body>
 <h1>Akira 平台 <span class="small" id="ts"></span></h1>
+<div class="small">访问令牌(仅当前页面内存,不写入存储)：<input type="password" id="auth-token" autocomplete="off" placeholder="可选,仅鉴权时需要"> <button id="clear-token">清除</button> <span id="auth-state"></span></div>
 <div class="counts" id="counts"></div>
 <table id="tbl"><thead><tr><th>状态</th><th>事件</th><th>规则</th><th>级别</th><th>次数</th><th>最后 seen</th><th>标题</th></tr></thead><tbody></tbody></table>
 <div id="detail"></div>
 <script>
 let sel=null;
+let authToken='';
+const tokenInput=document.getElementById('auth-token');
+tokenInput.addEventListener('input',()=>{authToken=tokenInput.value;document.getElementById('auth-state').textContent=authToken?'已设置':'未设置';refresh();});
+document.getElementById('clear-token').addEventListener('click',()=>{authToken='';tokenInput.value='';document.getElementById('auth-state').textContent='已清除';refresh();});
+function el(tag,text,cls){const e=document.createElement(tag);if(text!==undefined)e.appendChild(document.createTextNode(String(text)));if(cls)e.className=cls;return e;}
+async function apiFetch(url,opts){
+ const headers=Object.assign({},(opts&&opts.headers)||{});
+ if(authToken)headers['Authorization']='Bearer '+authToken;
+ const r=await fetch(url,Object.assign({},opts,{headers}));
+ if(r.status===401){document.getElementById('auth-state').textContent='401 未授权：请填写访问令牌';throw new Error('401');}
+ return r.json();
+}
 async function refresh(){
- const d=await (await fetch('/api/incidents?limit=100')).json();
- const c=Object.entries(d.counts||{}).map(([k,v])=>'<span>'+k+': <b>'+v+'</b></span>').join('');
- document.getElementById('counts').innerHTML=c;
+ let d;try{d=await apiFetch('/api/incidents?limit=100');}catch(e){return;}
+ const counts=document.getElementById('counts');counts.textContent='';
+ Object.entries(d.counts||{}).forEach(([k,v])=>{const s=el('span');s.appendChild(el('b',k+': '));s.appendChild(document.createTextNode(String(v)));counts.appendChild(s);});
  document.getElementById('ts').textContent=new Date().toLocaleTimeString();
- const tb=document.querySelector('#tbl tbody');tb.innerHTML='';
+ const tb=document.querySelector('#tbl tbody');tb.textContent='';
  (d.incidents||[]).forEach(i=>{
   const tr=document.createElement('tr');
-  tr.innerHTML='<td><span class="badge '+i.status+'">'+i.status+'</span></td>'+
-   '<td><a href="#" onclick="show(\''+i.id+'\');return false">'+i.id+'</a></td>'+
-   '<td>'+i.rule_id+'</td><td>'+i.severity+'</td><td>'+i.count+'</td>'+
-   '<td>'+new Date(i.last_seen_ms).toLocaleTimeString()+'</td><td>'+i.title+'</td>';
+  const td0=el('td');td0.appendChild(el('span',i.status,'badge '+i.status));tr.appendChild(td0);
+  const td1=el('td');const a=el('a',i.id);a.href='#';a.addEventListener('click',ev=>{ev.preventDefault();show(i.id);});td1.appendChild(a);tr.appendChild(td1);
+  [i.rule_id,i.severity,i.count,new Date(i.last_seen_ms).toLocaleTimeString(),i.title].forEach(v=>tr.appendChild(el('td',v)));
   tb.appendChild(tr);
  });
 }
 async function show(id){
- const d=await (await fetch('/api/incident/'+encodeURIComponent(id))).json();
- const el=document.getElementById('detail');el.style.display='block';sel=id;
- const rep=d.report||{};
- const approvals=d.approvals||[];
- let acts=(rep.actions||[]).map((a,idx)=>{
+ let d;try{d=await apiFetch('/api/incident/'+encodeURIComponent(id));}catch(e){return;}
+ const box=document.getElementById('detail');box.style.display='block';box.textContent='';sel=id;
+ const rep=d.report||{};const approvals=d.approvals||[];const inc=d.incident||{};
+ const head=el('b',id);head.appendChild(document.createTextNode(' ('+(inc.status||'')+') '));
+ head.appendChild(el('span','rule='+(inc.rule_id||'')+' source='+(inc.source_id||''),'small'));
+ box.appendChild(head);
+ box.appendChild(el('p',rep.summary||'暂无报告'));
+ box.appendChild(el('p','根因: '+(rep.root_cause||'-'),'small'));
+ const evs=(rep.evidence||[]).map(x=>typeof x==='string'?x:(x.id+':'+x.start_line+'-'+x.end_line)).join(' | ')||'-';
+ box.appendChild(el('p','证据: '+evs,'small'));
+ const ol=el('ol');
+ (rep.actions||[]).forEach((a,idx)=>{
+  const li=document.createElement('li');li.appendChild(document.createTextNode(a+' '));
   const ok=approvals.some(x=>x.action_index===idx&&x.status==='granted');
-  return '<li>'+a+' '+(ok?'<span class="badge succeeded">已审批</span>':
-   '<button onclick="approve('+idx+')">审批</button>')+'</li>';
- }).join('');
- el.innerHTML='<b>'+id+'</b> ('+d.incident.status+') <span class="small">rule='+
-  d.incident.rule_id+' source='+d.incident.source_id+'</span>'+
-  '<p>'+ (rep.summary||'暂无报告') +'</p><p class="small">根因: '+(rep.root_cause||'-')+'</p>'+
-  '<p class="small">证据: '+((rep.evidence||[]).map(x=>typeof x==='string'?x:(x.id+':'+x.start_line+'-'+x.end_line)).join(' | ')||'-')+'</p>'+
-  '<ol>'+acts+'</ol>'+
-  '<p class="small">审批记录: '+approvals.map(x=>x.approver+'#'+x.action_index).join(', ')||'无'+'</p>'+
-  '<p class="small">审批仅记录授权,不自动执行修复动作。</p>';
+  if(ok){li.appendChild(el('span','已审批','badge succeeded'));}
+  else{const b=el('button','审批');b.addEventListener('click',()=>approve(idx));li.appendChild(b);}
+  ol.appendChild(li);
+ });
+ box.appendChild(ol);
+ box.appendChild(el('p','审批记录: '+(approvals.map(x=>x.approver+'#'+x.action_index).join(', ')||'无'),'small'));
+ box.appendChild(el('p','审批仅记录授权,不自动执行修复动作。','small'));
 }
 async function approve(idx){
  if(!confirm('确认审批动作 #'+idx+'?'))return;
- const r=await fetch('/api/approve',{method:'POST',headers:{'Content-Type':'application/json'},
-  body:JSON.stringify({incident_id:sel,action_index:idx,approver:prompt('审批人?')||'',note:''})});
- const d=await r.json();if(d.error)alert('失败: '+d.error);
+ let d;try{d=await apiFetch('/api/approve',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({incident_id:sel,action_index:idx,approver:prompt('审批人?')||'',note:''})});}catch(e){return;}
+ if(d.error)alert('失败: '+d.error);
  show(sel);
 }
 refresh();setInterval(refresh,5000);
