@@ -6,6 +6,7 @@ package app
 import (
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"akira-reference/internal/diagnosis"
 	"akira-reference/internal/model"
@@ -175,6 +176,21 @@ func (s *PlatformService) NotificationList(limit int) ([]*storage.Notification, 
 // ApprovalList 审批台账(incidentID 为空查全部)。
 func (s *PlatformService) ApprovalList(incidentID string, limit int) ([]*storage.Approval, error) {
 	return s.store.ListApprovals(incidentID, limit)
+}
+
+// RetryIncident 操作者复核后的重跑(B12):从事件定位最新任务,
+// newSnapshotID 为空走同快照重试,非空走重新采证(调用方负责先发布新快照)。
+func (s *PlatformService) RetryIncident(incidentID, newSnapshotID string) error {
+	jobs, err := s.store.RecentJobs(500)
+	if err != nil {
+		return err
+	}
+	for _, j := range jobs {
+		if j.IncidentID == incidentID {
+			return s.store.RetryJob(j.ID, newSnapshotID, time.Now())
+		}
+	}
+	return fmt.Errorf("事件 %s 没有可重试的任务", incidentID)
 }
 
 // Approve 记录审批:校验事件存在、报告存在、动作下标有效、未重复审批。

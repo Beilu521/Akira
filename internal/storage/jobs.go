@@ -515,3 +515,42 @@ func (s *SQLiteStore) CancelOwnerJobs(owner string) (int64, error) {
 	}
 	return n, nil
 }
+
+// RetryJob 操作者复核后的重跑入口(B12):只允许 needs_review/failed/canceled 终态重排。
+// newSnapshotID 为空 = 同快照重试(保留原证据版本);非空 = 重新采证(调用方已发布新快照)。
+// 条件 UPDATE 保证并发重复点击只有一个生效;事件状态同步回 queued。
+func (s *SQLiteStore) RetryJob(jobID, newSnapshotID string, now time.Time) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return fmt.Errorf("重试开事务失败: %w", err)
+	}
+	defer tx.Rollback()
+
+	var incidentID, state, snapshotID string
+	if err := tx.QueryRow(`SELECT incident_id, state, snapshot_id FROM diagnosis_jobs WHERE id = ?`, jobID).
+		Scan(&incidentID, &state, &snapshotID); err != nil {
+		return fmt.Errorf("读取任务失败: %w", err)
+	}
+	if state != model.JobNeedsReview && state != model.JobFailed && state != model.JobCanceled {
+		return fmt.Errorf("任务 %s 当前状态 %s 不允许重试", jobID, state)
+	}
+	if newSnapshotID == "" {
+		newSnapshotID = snapshotID // 同快照重试:保留原证据版本
+	}
+	res, err := tx.Exec(`UPDATE diagnosis_jobs
+		SET state = ?, snapshot_id = ?, owner = '', lease_until_ms = 0,
+		    next_run_at_ms = ?, last_error_code = '', version = version + 1, updated_ms = ?
+		WHERE id = ? AND state = ?`,
+		model.JobQueued, newSnapshotID, model.UnixMS(now), model.UnixMS(now), jobID, state)
+	if err != nil {
+		return fmt.Errorf("重排任务失败: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("任务 %s 已被并发重试,本次忽略", jobID)
+	}
+	if _, err := tx.Exec(`UPDATE incidents SET status = ?, version = version + 1 WHERE id = ?`,
+		model.IncidentQueued, incidentID); err != nil {
+		return fmt.Errorf("更新事件状态失败: %w", err)
+	}
+	return tx.Commit()
+}
