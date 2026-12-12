@@ -86,6 +86,25 @@ func (e *Engine) logf(format string, args ...any) {
 	}
 }
 
+// checkBudget 在每次外部调用(LLM 或工具)前统一检查单次尝试预算(A09)。
+// 三模式(react/workflow/plan)与重规划都调用它,预算不因分支遗漏而绕过;
+// 已用 llm 次时准备第 llm+1 次,达到上限即停止(刚好用完最后一次是允许的)。
+func (e *Engine) checkBudget(m *Metrics) error {
+	if reason := e.Budget.withDefaults().exceeded(m.LLMCalls.Load(), m.ToolCalls.Load()); reason != "" {
+		return fmt.Errorf("预算中止:%s", reason)
+	}
+	return nil
+}
+
+// checkToolBudget 只检查工具预算(同一轮里 LLM 已计 1 次,工具不应被 LLM 上限误挡)。
+func (e *Engine) checkToolBudget(m *Metrics) error {
+	b := e.Budget.withDefaults()
+	if tool := m.ToolCalls.Load(); tool >= b.MaxToolCalls {
+		return fmt.Errorf("预算中止:工具调用预算用尽(%d/%d)", tool, b.MaxToolCalls)
+	}
+	return nil
+}
+
 // evidenceToolName 是三种模式统一使用的注册工具名(任务3:白名单动作)。
 const evidenceToolName = "evidence_actions"
 

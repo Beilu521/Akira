@@ -179,13 +179,16 @@ func (e *Engine) executePlan(ctx context.Context, p plan, m *Metrics) ([]planSte
 	if !ok {
 		return nil, fmt.Errorf("tool %q not registered", evidenceToolName)
 	}
-	// 任务9:工具预算检查
-	if exceeded := e.Budget.withDefaults().exceeded(m.LLMCalls.Load(), m.ToolCalls.Load()); exceeded != "" {
-		return nil, fmt.Errorf("预算中止:%s", exceeded)
+	// A09:工具预算只按工具次数判断,不被刚完成的 LLM 规划调用误挡
+	if err := e.checkToolBudget(m); err != nil {
+		return nil, err
 	}
 	var out []planStepResult
 	for _, s := range p.Steps {
 		m.Steps.Add(1)
+		if err := e.checkToolBudget(m); err != nil {
+			return nil, err // A09:每步前检查,不因步数多绕过预算
+		}
 		m.ToolCalls.Add(1)
 		req, err := e.stepRequest(s)
 		psr := planStepResult{name: s.Name, command: fmt.Sprintf("%s target=%s pattern=%q", s.Action, s.Target, s.Pattern)}

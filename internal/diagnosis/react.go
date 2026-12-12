@@ -23,6 +23,9 @@ func (e *Engine) runReact(ctx context.Context, alert Alert) (Result, *Metrics, e
 			return Result{}, m, err
 		}
 		m.Steps.Add(1)
+		if err := e.checkBudget(m); err != nil {
+			return Result{}, m, err // A09:react 循环同样受统一预算约束
+		}
 		m.LLMCalls.Add(1)
 		reply, err := e.LLM.Chat(ctx, msgs, e.Toolbox.Defs())
 		if err != nil {
@@ -36,6 +39,9 @@ func (e *Engine) runReact(ctx context.Context, alert Alert) (Result, *Metrics, e
 		if !ok {
 			msgs = append(msgs, echoAssistant(reply, step), toolReplyMsg(reply, step, "错误:未知工具 "+reply.ToolName))
 			continue
+		}
+		if err := e.checkToolBudget(m); err != nil { // 只检查工具预算,LLM 预算由循环入口管
+			return Result{}, m, err
 		}
 		m.ToolCalls.Add(1)
 		out, err := e.execTool(ctx, t, reply.ToolArgs)

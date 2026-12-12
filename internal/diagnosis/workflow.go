@@ -63,6 +63,9 @@ func (e *Engine) executeChecklist(ctx context.Context, rb *runbook.Runbook, m *M
 	wr := &WorkflowResult{Runbook: rb}
 	for _, s := range rb.Steps {
 		m.Steps.Add(1)
+		if err := e.checkToolBudget(m); err != nil {
+			return nil, err // A09:workflow 工具步骤受统一预算约束
+		}
 		m.ToolCalls.Add(1)
 		sr := StepResult{Name: s.Name, Command: fmt.Sprintf("%s target=%s pattern=%q", s.Action, s.Target, s.Pattern)}
 		evID, err := e.resolveEvidenceID(s.Target)
@@ -111,6 +114,9 @@ func collectEvidence(out string, re *regexp.Regexp) []string {
 
 // synthesizeWorkflow 用一次 LLM 调用合成最终报告;返回草稿协议与有界原文(任务5)。
 func (e *Engine) synthesizeWorkflow(ctx context.Context, alert Alert, rb *runbook.Runbook, wr *WorkflowResult, m *Metrics) (Report, *ReportDraft, string, error) {
+	if err := e.checkBudget(m); err != nil {
+		return Report{}, nil, "", err // A09:workflow 合成 LLM 受统一预算约束
+	}
 	m.LLMCalls.Add(1)
 	var b strings.Builder
 	b.WriteString(e.systemPrefix(synthesisPrompt()))
