@@ -219,6 +219,22 @@ func (s *PlatformService) RetryIncident(incidentID, newSnapshotID string) error 
 	return fmt.Errorf("事件 %s 没有可重试的任务", incidentID)
 }
 
+// HealthReport 区分进程活跃与依赖就绪(B07/D03 迭代):liveness 看 Alive,
+// readiness 看 DBReady;两者都通过 /api/health 暴露。
+type HealthReport struct {
+	Alive   bool `json:"alive"`
+	DBReady bool `json:"db_ready"`
+}
+
+// ProbeHealth 只读探测,不修改运行态。
+func (s *PlatformService) ProbeHealth() HealthReport {
+	h := HealthReport{Alive: true}
+	if _, err := s.store.CountIncidentsByStatus(); err == nil {
+		h.DBReady = true
+	}
+	return h
+}
+
 // Approve 记录审批:校验事件存在、报告存在、动作下标有效、未重复审批。
 // 仅记账,不执行修复动作。
 func (s *PlatformService) Approve(incidentID string, actionIndex int64, approver, note string) (string, error) {

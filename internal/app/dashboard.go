@@ -54,6 +54,7 @@ func (d *Dashboard) authorize(r *http.Request, requireOperator bool) (role strin
 
 // Register 注册全部 REST 路由。
 func (d *Dashboard) Register(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/health", d.guard(false, d.health))
 	mux.HandleFunc("GET /api/incidents", d.guard(false, d.listIncidents))
 	mux.HandleFunc("GET /api/incident/{id}", d.guard(false, d.getIncident))
 	mux.HandleFunc("GET /api/jobs", d.guard(false, d.listJobs))
@@ -175,6 +176,11 @@ func (d *Dashboard) exportIncidents(w http.ResponseWriter, r *http.Request) {
 	_ = enc.Encode(map[string]any{"incidents": list})
 }
 
+// health 健康探测(B07 迭代):alive 与 db_ready 分离,不做写操作。
+func (d *Dashboard) health(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, d.svc.ProbeHealth())
+}
+
 // approve POST /api/approve {"incident_id","action_index","approver","note"}
 // 校验:事件存在、动作存在于最新报告、未重复审批;仅记账,不执行修复。
 func (d *Dashboard) approve(w http.ResponseWriter, r *http.Request) {
@@ -236,6 +242,11 @@ button{background:#2d5cd6;border:0;color:#fff;padding:4px 10px;border-radius:4px
 <h1>Akira 平台 <span class="small" id="ts"></span></h1>
 <div class="small">访问令牌(仅当前页面内存,不写入存储)：<input type="password" id="auth-token" autocomplete="off" placeholder="可选,仅鉴权时需要"> <button id="clear-token">清除</button> <span id="auth-state"></span></div>
 <div class="counts" id="counts"></div>
+<div class="small">筛选(C08)：
+<select id="f-status"><option value="">状态:全部</option><option>succeeded</option><option>needs_review</option><option>failed</option><option>queued</option><option>running</option><option>canceled</option></select>
+<select id="f-severity"><option value="">级别:全部</option><option>P0</option><option>P1</option><option>P2</option><option>P3</option></select>
+<input type="text" id="f-rule" placeholder="规则 ID(可空)" autocomplete="off">
+<button id="f-clear">重置</button></div>
 <table id="tbl"><thead><tr><th>状态</th><th>事件</th><th>规则</th><th>级别</th><th>次数</th><th>最后 seen</th><th>标题</th></tr></thead><tbody></tbody></table>
 <div id="detail"></div>
 <script>
@@ -253,7 +264,14 @@ async function apiFetch(url,opts){
  return r.json();
 }
 async function refresh(){
- let d;try{d=await apiFetch('/api/incidents?limit=100');}catch(e){return;}
+ const fstatus=document.getElementById('f-status').value;
+ const fsev=document.getElementById('f-severity').value;
+ const frule=document.getElementById('f-rule').value.trim();
+ const q=new URLSearchParams();
+ if(fstatus)q.set('status',fstatus);
+ if(fsev)q.set('severity',fsev);
+ if(frule)q.set('rule_id',frule);
+ let d;try{d=await apiFetch('/api/incidents?'+q.toString());}catch(e){return;}
  const counts=document.getElementById('counts');counts.textContent='';
  Object.entries(d.counts||{}).forEach(([k,v])=>{const s=el('span');s.appendChild(el('b',k+': '));s.appendChild(document.createTextNode(String(v)));counts.appendChild(s);});
  document.getElementById('ts').textContent=new Date().toLocaleTimeString();
@@ -296,4 +314,7 @@ async function approve(idx){
  show(sel);
 }
 refresh();setInterval(refresh,5000);
+['f-status','f-severity'].forEach(id=>document.getElementById(id).addEventListener('change',refresh));
+document.getElementById('f-rule').addEventListener('input',refresh);
+document.getElementById('f-clear').addEventListener('click',()=>{document.getElementById('f-status').value='';document.getElementById('f-severity').value='';document.getElementById('f-rule').value='';refresh();});
 </script></body></html>`

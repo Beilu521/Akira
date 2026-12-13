@@ -38,6 +38,9 @@ type SchedulerConfig struct {
 	Docker          *executor.DockerExecutor // Full:任务级容器执行(任务4)
 	Image           string                   // Full 模式容器镜像;Lite 忽略
 	StepTimeout     time.Duration            // 单步动作时限(任务7)
+	// A09 迭代:单次尝试预算(diagnosis.max_llm_calls/max_tool_calls);0 = 默认
+	MaxLLMCalls  int64
+	MaxToolCalls int64
 }
 
 // Scheduler 依赖注入的调度器。
@@ -64,6 +67,8 @@ type Scheduler struct {
 	image  string
 	// stepTimeout 单步动作时限(任务7:executor.command_timeout_seconds 传递)
 	stepTimeout time.Duration
+	// A09 迭代:单次尝试预算(配置 diagnosis.max_llm_calls/max_tool_calls;0 = 默认 8/16)
+	maxLLMCalls, maxToolCalls int64
 }
 
 // NewScheduler 构造调度器;owner 标识本实例(租约与取消都按 owner 隔离)。
@@ -107,6 +112,12 @@ func NewScheduler(store *storage.SQLiteStore, eng *diagnosis.Engine, cfg Schedul
 	s.docker = cfg.Docker
 	s.image = cfg.Image
 	s.stepTimeout = cfg.StepTimeout
+	if cfg.MaxLLMCalls > 0 {
+		s.maxLLMCalls = cfg.MaxLLMCalls
+	}
+	if cfg.MaxToolCalls > 0 {
+		s.maxToolCalls = cfg.MaxToolCalls
+	}
 	return s
 }
 
@@ -256,6 +267,8 @@ func (s *Scheduler) execute(ctx context.Context, job *model.Job) {
 		metrics.PlatformIncidentsTotal.WithLabelValues("failed").Inc()
 		return
 	}
+	// A09 迭代:把配置的调用预算注入任务引擎(所有模式共用)
+	jobEng.Budget = diagnosis.Budget{MaxLLMCalls: s.maxLLMCalls, MaxToolCalls: s.maxToolCalls}
 	dAlert := diagnosis.Alert{
 		ID:       inc.ID,
 		Severity: inc.Severity,

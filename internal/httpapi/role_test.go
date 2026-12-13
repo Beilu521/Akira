@@ -71,3 +71,22 @@ func TestD03NoAuthConfigStillOpen(t *testing.T) {
 		t.Fatalf("no auth configured must stay open for loopback: %d", w.Code)
 	}
 }
+
+func TestHealthEndpointBothTransports(t *testing.T) {
+	// B07 迭代:/api/health 免认证暴露 alive 与 db_ready 分离字段
+	f := newFixture(t)
+	ginHealth := NewWithRoles(f.svc, "op", "view")
+	for name, h := range map[string]http.Handler{"gin": ginHealth, "stdlib": f.std} {
+		t.Run(name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, httptest.NewRequest("GET", "/api/health", nil)) // 无令牌也可探活
+			if w.Code != 200 {
+				t.Fatalf("health = %d", w.Code)
+			}
+			body := w.Body.String()
+			if !strings.Contains(body, `"alive":true`) || !strings.Contains(body, `"db_ready"`) {
+				t.Fatalf("health body wrong: %s", body)
+			}
+		})
+	}
+}

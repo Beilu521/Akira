@@ -62,6 +62,10 @@ func NewWithRoles(svc *app.PlatformService, operatorToken, viewerToken string) *
 	}
 	limit := int64(64 << 10)
 	api := r.Group("/api")
+	api.GET("/health", func(c *gin.Context) {
+		// B07 迭代:探活免认证(K8s 探针不带凭据);alive 与 db_ready 分开暴露
+		c.JSON(200, svc.ProbeHealth())
+	})
 	api.GET("/incidents", auth(false), func(c *gin.Context) {
 		counts, err := svc.IncidentCounts()
 		if err != nil {

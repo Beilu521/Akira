@@ -31,3 +31,13 @@ func TestDashboardHasSessionTokenControls(t *testing.T) {
 		}
 	}
 }
+
+func TestDashboardHasFilterControls(t *testing.T) {
+	// C08 迭代:前端筛选控件接 API 的 status/severity/rule_id
+	html := app.DashboardHTML()
+	for _, required := range []string{"f-status", "f-severity", "f-rule", "rule_id", "severity", "status="} {
+		if !strings.Contains(html, required) {
+			t.Fatalf("dashboard HTML missing filter control %q", required)
+		}
+	}
+}

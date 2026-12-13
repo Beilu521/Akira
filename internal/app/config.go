@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"akira-reference/internal/diagnosis"
 	"akira-reference/internal/model"
 
 	"gopkg.in/yaml.v3"
@@ -39,6 +40,9 @@ type Config struct {
 		QueueCapacity  *int `yaml:"queue_capacity"`
 		TimeoutSeconds *int `yaml:"timeout_seconds"`
 		MaxAttempts    *int `yaml:"max_attempts"`
+		// A09 迭代:单次尝试的调用预算(所有模式共用);缺省 8/16
+		MaxLLMCalls  *int `yaml:"max_llm_calls"`
+		MaxToolCalls *int `yaml:"max_tool_calls"`
 	} `yaml:"diagnosis"`
 	LLM struct {
 		Provider  string `yaml:"provider"` // mock | real
@@ -201,6 +205,21 @@ func (c *Config) DiagMaxAttempts() int {
 	return 3
 }
 
+// DiagMaxLLMCalls 单次尝试的 LLM 调用预算(A09 迭代);缺省 8,显式 0/负值拒绝。
+func (c *Config) DiagMaxLLMCalls() int {
+	if c.Diagnosis.MaxLLMCalls != nil {
+		return *c.Diagnosis.MaxLLMCalls
+	}
+	return int(diagnosis.DefaultBudget.MaxLLMCalls)
+}
+
+func (c *Config) DiagMaxToolCalls() int {
+	if c.Diagnosis.MaxToolCalls != nil {
+		return *c.Diagnosis.MaxToolCalls
+	}
+	return int(diagnosis.DefaultBudget.MaxToolCalls)
+}
+
 func validateConfig(cfg *Config) error {
 	switch strings.ToLower(cfg.Mode) {
 	case "lite", "full":
@@ -246,6 +265,12 @@ func validateConfig(cfg *Config) error {
 	}
 	if cfg.Diagnosis.MaxAttempts != nil && *cfg.Diagnosis.MaxAttempts <= 0 {
 		return fmt.Errorf("diagnosis.max_attempts 必须 >= 1, got %d", *cfg.Diagnosis.MaxAttempts)
+	}
+	if cfg.Diagnosis.MaxLLMCalls != nil && *cfg.Diagnosis.MaxLLMCalls <= 0 {
+		return fmt.Errorf("diagnosis.max_llm_calls 必须 >= 1, got %d", *cfg.Diagnosis.MaxLLMCalls)
+	}
+	if cfg.Diagnosis.MaxToolCalls != nil && *cfg.Diagnosis.MaxToolCalls <= 0 {
+		return fmt.Errorf("diagnosis.max_tool_calls 必须 >= 1, got %d", *cfg.Diagnosis.MaxToolCalls)
 	}
 	switch cfg.LLM.Provider {
 	case "mock", "real":
