@@ -89,3 +89,37 @@ func TestD06RejectedApprovalChangesNothing(t *testing.T) {
 		t.Fatalf("approval must not change incident status, got %s", got.Status)
 	}
 }
+
+func TestIterEPlaybookHasDrillChecklist(t *testing.T) {
+	// 演练核对段:按 Runbook Steps 的证据正则给出 dry-run 核对方法
+	payload := `{"schema_version":2,"summary":"s","root_cause":"r","severity":"P2",` +
+		`"evidence":[{"id":"ev-1","start_line":1,"end_line":1}],"actions":["清理"],"runbook_id":"rb-disk-full"}`
+	store, inc := playbookFixture(t, payload)
+	got, _ := store.LatestReportByIncident(inc.ID)
+	out, err := app.RenderPlaybook(inc, got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "[演练核对]") {
+		t.Fatalf("missing drill checklist: %s", out)
+	}
+	if !strings.Contains(out, "证据正则") || !strings.Contains(out, "dry-run") {
+		t.Fatalf("drill checklist lacks verification method: %s", out)
+	}
+}
+
+func TestIterECheckPlaybook(t *testing.T) {
+	// 完整预案(rb-disk-full 三字段+证据+动作)零缺失
+	good := `{"schema_version":2,"summary":"s","root_cause":"r","severity":"P2",` +
+		`"evidence":[{"id":"ev-1","start_line":1,"end_line":1}],"actions":["清理"],"runbook_id":"rb-disk-full"}`
+	store, inc := playbookFixture(t, good)
+	got, _ := store.LatestReportByIncident(inc.ID)
+	if missing := app.CheckPlaybook(inc, got); len(missing) != 0 {
+		t.Fatalf("complete playbook has missing: %v", missing)
+	}
+	// 残缺预案(无证据/无动作/未命中 runbook)逐项报缺失
+	bad := `{"schema_version":2,"summary":"","root_cause":"","severity":"P3","evidence":[],"actions":[]}`
+	if missing := app.CheckPlaybook(inc, bad); len(missing) < 3 {
+		t.Fatalf("incomplete playbook must report missing items: %v", missing)
+	}
+}

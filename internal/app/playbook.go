@@ -58,7 +58,61 @@ func RenderPlaybook(inc *model.Incident, payload string) (string, error) {
 			fmt.Fprintf(&b, "  #%d %s\n", i, a)
 		}
 	}
+
+	// 迭代 E:演练核对清单 —— 每条动作给出"执行后如何确认有效"的核对方法,
+	// 来源是命中 Runbook 的证据正则;无 Runbook 时给通用核对,保证预案可独立演练。
+	b.WriteString("\n[演练核对] 每条动作执行后,按以下方式 dry-run 确认效果:\n")
+	if rb != nil && len(rb.Steps) > 0 {
+		for _, st := range rb.Steps {
+			if st.Evidence != "" {
+				fmt.Fprintf(&b, "  - 再次取证后,证据正则 `%s` 对新日志不再命中(或命中量显著下降)即视为生效\n", st.Evidence)
+			}
+		}
+	} else if rb != nil {
+		fmt.Fprintf(&b, "  - 按知识指引复核: %s\n", rb.Guidance)
+	} else {
+		b.WriteString("  - 通用核对:向原日志追加同类故障行,确认不再产生新事件或级别下降\n")
+	}
 	return b.String(), nil
+}
+
+// CheckPlaybook 校验预案完整性(迭代 E,playbook --check):
+// 返回缺失项列表;空列表 = 预案可直接用于演练。
+func CheckPlaybook(inc *model.Incident, payload string) []string {
+	var missing []string
+	rep, err := diagnosis.ParseReportLoose(payload)
+	if err != nil {
+		return []string{"报告载荷损坏,无法生成预案"}
+	}
+	if strings.TrimSpace(rep.Summary) == "" {
+		missing = append(missing, "报告缺 summary")
+	}
+	if len(rep.Evidence) == 0 {
+		missing = append(missing, "报告无证据引用(依据不可核对)")
+	}
+	if len(rep.Actions) == 0 {
+		missing = append(missing, "报告无建议动作")
+	}
+	if rep.RunbookID == "" {
+		missing = append(missing, "未命中 Runbook(缺前置条件/影响范围/回滚)")
+	} else {
+		for _, r := range runbook.Defaults() {
+			if r.ID != rep.RunbookID {
+				continue
+			}
+			if strings.TrimSpace(r.Preconditions) == "" {
+				missing = append(missing, "Runbook "+r.ID+" 缺前置条件")
+			}
+			if strings.TrimSpace(r.Impact) == "" {
+				missing = append(missing, "Runbook "+r.ID+" 缺影响范围")
+			}
+			if strings.TrimSpace(r.Rollback) == "" {
+				missing = append(missing, "Runbook "+r.ID+" 缺回滚步骤")
+			}
+			break
+		}
+	}
+	return missing
 }
 
 func nonEmpty(s, fallback string) string {
