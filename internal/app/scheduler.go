@@ -323,6 +323,7 @@ func (s *Scheduler) execute(ctx context.Context, job *model.Job) {
 	if len(decision.Issues) > 0 {
 		validation = decision.Reason + ": " + strings.Join(decision.Issues, "; ")
 	}
+	validation = diagnosis.BoundText(validation, 500) // F03:validation 列同样有界
 	if !decision.CanPublish {
 		if nerr := s.store.NeedsReviewJob(job.ID, s.owner, job.Attempt, decision.Payload, validation); nerr != nil {
 			s.log("[scheduler] job %s needs_review 写回被拒: %v", job.ID, nerr)

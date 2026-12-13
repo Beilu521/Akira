@@ -53,6 +53,11 @@ type PublishDecision struct {
 
 const reviewRawLimit = 2000
 
+// reviewPayloadLimit 是复核载荷的最终字节上限(F03):
+// 先限字段再序列化,超限按 draft → issues → raw 的顺序逐级降级,
+// 任何情况下落库载荷都是可解析的完整 JSON —— 截断整个 JSON 会让复核原因不可读。
+const reviewPayloadLimit = 4096
+
 // buildReviewPayload 构造 needs_review 的有界载荷:顶层 status/reason/summary/root_cause
 // 让 API 与页面无需解析嵌套即可显示复核原因;draft/issues/raw 保留有界原文供排查。
 func buildReviewPayload(reason string, issues []string, raw string, draft *diagnosis.ReportDraft) string {
@@ -66,14 +71,74 @@ func buildReviewPayload(reason string, issues []string, raw string, draft *diagn
 		"reason":     reason,
 		"summary":    summary,
 		"root_cause": diagnosis.BoundText(rootCause, 500),
-		"issues":     issues,
+		"issues":     boundIssues(issues),
 		"raw":        diagnosis.BoundText(raw, reviewRawLimit),
 	}
 	if draft != nil {
-		m["draft"] = draft
+		m["draft"] = boundDraft(draft)
 	}
-	b, _ := json.Marshal(m)
-	return diagnosis.BoundText(string(b), 4096)
+	// F03:按最终字节数逐级降级,任何返回都保证是 ≤ 上限的可解析 JSON
+	for _, drop := range []string{"", "draft", "issues", "raw"} {
+		switch drop {
+		case "draft":
+			delete(m, "draft")
+		case "issues":
+			m["issues"] = []string{}
+		case "raw":
+			m["raw"] = diagnosis.BoundText(raw, 300)
+		}
+		b, _ := json.Marshal(m)
+		if len(b) <= reviewPayloadLimit {
+			return string(b)
+		}
+	}
+	// 兜底:精简对象(字段全部有界,理论到不了这里)
+	b, _ := json.Marshal(map[string]any{
+		"status": model.IncidentNeedsReview, "reason": reason,
+		"summary": summary, "root_cause": diagnosis.BoundText(rootCause, 200),
+	})
+	return string(b)
+}
+
+// boundIssues 限制问题条数与单条长度(F03):大量超长问题不再撑爆载荷。
+func boundIssues(issues []string) []string {
+	const maxIssues, issueLen = 10, 200
+	out := make([]string, 0, len(issues))
+	for i, s := range issues {
+		if i >= maxIssues {
+			out = append(out, fmt.Sprintf("…另有 %d 条问题省略", len(issues)-maxIssues))
+			break
+		}
+		out = append(out, diagnosis.BoundText(s, issueLen))
+	}
+	return out
+}
+
+// boundDraft 对草稿字段逐项有界(F03):超长 summary/root_cause/actions/id 不再撑爆载荷。
+func boundDraft(d *diagnosis.ReportDraft) map[string]any {
+	actions := make([]string, 0, len(d.Actions))
+	for i, a := range d.Actions {
+		if i >= diagnosis.ReportLimits.Actions {
+			break
+		}
+		actions = append(actions, diagnosis.BoundText(a, diagnosis.ReportLimits.ActionLen))
+	}
+	ids := make([]map[string]any, 0, len(d.Evidence))
+	for i, e := range d.Evidence {
+		if i >= diagnosis.ReportLimits.Evidence {
+			break
+		}
+		ids = append(ids, map[string]any{
+			"id": diagnosis.BoundText(e.ID, 64), "start_line": e.StartLine, "end_line": e.EndLine,
+		})
+	}
+	return map[string]any{
+		"summary":    diagnosis.BoundText(d.Summary, 200),
+		"root_cause": diagnosis.BoundText(d.RootCause, 500),
+		"severity":   diagnosis.BoundText(d.Severity, 8),
+		"actions":    actions,
+		"evidence":   ids,
+	}
 }
 
 // ValidateReportForSetWithLedger 在 ValidateReportForSet 之上叠加 A02 可见性约束:
