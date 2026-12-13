@@ -20,6 +20,7 @@ import (
 	"akira-reference/internal/executor"
 	"akira-reference/internal/metrics"
 	"akira-reference/internal/model"
+	"akira-reference/internal/runbook"
 	"akira-reference/internal/storage"
 	"akira-reference/internal/watcher"
 )
@@ -165,6 +166,14 @@ func StartRuntime(cfg *Config, creds Credentials, opts ...RuntimeOption) (*Runti
 	if cfg.Mode == "full" && cfg.LLM.Provider == "real" {
 		llmMode = "real"
 	}
+	// D02:人工批准的 Runbook 候选并入检索语料;单个坏候选记录后跳过,不阻断启动
+	var extraRunbooks []*runbook.Runbook
+	if approved, errs := LoadApprovedRunbooks(store, 100); len(approved) > 0 || len(errs) > 0 {
+		for _, e := range errs {
+			rt.log("[runtime] 候选 runbook 加载失败: %s", e)
+		}
+		extraRunbooks = approved
+	}
 	diagEng, actualMode, err := Assemble(AssembleOptions{
 		LLMMode:     llmMode,
 		LLMBaseURL:  creds.BaseURL,
@@ -179,6 +188,7 @@ func StartRuntime(cfg *Config, creds Credentials, opts ...RuntimeOption) (*Runti
 		EmbeddingEnabled: cfg.Mode == "full" && cfg.LLM.Embedding.Enabled,
 		EmbeddingModel:   cfg.LLM.Embedding.Model,
 		EmbeddingAlpha:   cfg.LLM.Embedding.Alpha,
+		ExtraRunbooks:    extraRunbooks,
 	})
 	if err != nil {
 		_ = store.Close()

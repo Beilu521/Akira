@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"akira-reference/internal/diagnosis"
 	"akira-reference/internal/executor"
@@ -37,6 +38,9 @@ type AssembleOptions struct {
 	EmbeddingEnabled bool
 	EmbeddingModel   string
 	EmbeddingAlpha   float64
+	// ExtraRunbooks 是经人工批准的候选条目(D02):与内置语料合并参与检索,
+	// 装配期统一 Validate,坏候选直接报错不静默丢弃。
+	ExtraRunbooks []*runbook.Runbook
 }
 
 // Assemble 显式装配全部依赖并返回引擎与实际生效的 LLM 模式描述。
@@ -106,6 +110,16 @@ func Assemble(o AssembleOptions) (*diagnosis.Engine, string, error) {
 	tb := diagnosis.NewToolbox()
 	tb.Register(executor.NewSandboxExecTool(ex, image, absEvidence))
 	rbs := runbook.Defaults()
+	// D02:批准的候选条目并入语料;先编译证据正则,坏候选装配期直接报错
+	for _, extra := range o.ExtraRunbooks {
+		if err := extra.CompileSteps(); err != nil {
+			return nil, "", fmt.Errorf("候选 runbook %s 装配失败: %w", extra.ID, err)
+		}
+		rbs = append(rbs, extra)
+	}
+	if issues := runbook.Validate(rbs); len(issues) > 0 {
+		return nil, "", fmt.Errorf("runbook 语料校验失败: %s", strings.Join(issues, "; "))
+	}
 
 	// 检索器:默认 TF-IDF;开启 embedding 且凭据齐备时升级混合检索(装配期失败直接报错)
 	// C02:检索层 TF-IDF Top-1 22/22 优于词袋 19/22,但端到端(TestEvidencePipelineScenarios)

@@ -137,6 +137,29 @@ var migrations = []migration{
 			`CREATE UNIQUE INDEX IF NOT EXISTS idx_notifications_idem ON notifications(incident_id, job_id, payload)`,
 		},
 	},
+	{
+		version: 6,
+		stmts: []string{
+			// Runbook 候选与版本管理(D02):误诊/缺证据/反思整理为候选,
+			// draft(候选)→approved(正式,装配期并入检索)→retired(退役,可回滚)。
+			`CREATE TABLE IF NOT EXISTS runbook_candidates (
+				id              INTEGER PRIMARY KEY AUTOINCREMENT,
+				rb_id           TEXT NOT NULL UNIQUE,
+				base_runbook_id TEXT NOT NULL DEFAULT '',
+				version         INTEGER NOT NULL DEFAULT 1,
+				title           TEXT NOT NULL,
+				keywords        TEXT NOT NULL DEFAULT '',
+				guidance        TEXT NOT NULL DEFAULT '',
+				steps_json      TEXT NOT NULL DEFAULT '[]',
+				reason          TEXT NOT NULL DEFAULT '',
+				status          TEXT NOT NULL DEFAULT 'draft',
+				reviewer        TEXT NOT NULL DEFAULT '',
+				reviewed_ms     INTEGER NOT NULL DEFAULT 0,
+				created_ms      INTEGER NOT NULL
+			)`,
+			`CREATE INDEX IF NOT EXISTS idx_runbook_candidates_status ON runbook_candidates(status)`,
+		},
+	},
 }
 
 // applyMigrations 幂等应用全部未执行迁移;每个版本一个事务。

@@ -137,6 +137,21 @@ func buildDefaults() {
 	}
 }
 
+// CompileSteps 编译本条目的证据提取正则(D02:候选条目从存储构造时 re 为 nil)。
+// 坏正则返回错误,由调用方决定拒绝该候选,不 panic。
+func (rb *Runbook) CompileSteps() error {
+	for j := range rb.Steps {
+		if rb.Steps[j].Evidence != "" && rb.Steps[j].re == nil {
+			re, err := regexp.Compile(rb.Steps[j].Evidence)
+			if err != nil {
+				return fmt.Errorf("runbook %s step %d evidence 正则非法: %w", rb.ID, j, err)
+			}
+			rb.Steps[j].re = re
+		}
+	}
+	return nil
+}
+
 // Validate 运行前校验 Runbook 语料(C03):重复 ID、缺必填、非法白名单动作、
 // 非法 pattern 与坏 evidence 正则都返回明确问题,不进入运行时才发现。
 // 纯知识条目(无 Steps)合法,但必须有 Title 或 Guidance 之一。
