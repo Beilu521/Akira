@@ -83,7 +83,7 @@ func newRootCommand() *cobra.Command {
 	root.PersistentPreRun = func(cmd *cobra.Command, args []string) {
 		setupLogger()
 	}
-	root.AddCommand(demoCmd(), watchCmd(), analyzeCmd(), historyCmd(), costCmd(), evalCmd(), evalLoghubCmd(), evalRetrievalCmd(), diagnoseCmd(), startCmd(), stopCmd(), statusCmd(), approveCmd(), approvalsCmd(), retryCmd(), runbookCandidatesCmd(), runbookAddCmd(), runbookApproveCmd(), runbookRetireCmd(), trayCmd(), serveCmd(), mcpCmd(), initCmd(), versionCmd(), quickstartCmd())
+	root.AddCommand(demoCmd(), watchCmd(), analyzeCmd(), historyCmd(), costCmd(), evalCmd(), evalLoghubCmd(), evalRetrievalCmd(), diagnoseCmd(), startCmd(), stopCmd(), statusCmd(), approveCmd(), approvalsCmd(), retryCmd(), playbookCmd(), runbookCandidatesCmd(), runbookAddCmd(), runbookApproveCmd(), runbookRetireCmd(), trayCmd(), serveCmd(), mcpCmd(), initCmd(), versionCmd(), quickstartCmd())
 	return root
 }
 

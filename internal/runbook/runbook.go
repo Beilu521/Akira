@@ -41,12 +41,17 @@ func (s *Step) ActionRequest(evidenceID string) model.ActionRequest {
 // Runbook 是一类已知告警的标准处置程序。
 // 带 Steps 的条目是可执行 workflow;其余为纯知识条目,
 // 其 Guidance 会在 plan 模式作为检索提示注入。
+// D06:Preconditions/Impact/Rollback 支撑人工修复预案(带依据、前置条件与影响范围)。
 type Runbook struct {
 	ID       string
 	Title    string
 	Keywords []string
 	Steps    []Step
 	Guidance string
+	// 人工预案字段(D06):运维者按此独立核对,平台只诊断与记账,不自动执行。
+	Preconditions string // 执行前必须确认的条件(如"已确认分区只读且容量确实不足")
+	Impact        string // 影响范围(如"清理缓存影响 5 分钟内的缓存命中率")
+	Rollback      string // 回滚步骤(如"扩容后缩容需先迁移数据;清理前保留备份目录")
 }
 
 var (
@@ -69,19 +74,28 @@ func buildDefaults() {
 				{Name: "扫描磁盘相关错误", Action: model.ActionSearchLines, Pattern: "error|panic|no space", Evidence: `(?i)no space|error|disk`},
 				{Name: "查看最新日志尾部", Action: model.ActionTailLines, MaxLines: 5, Evidence: `(?i)usage|error|warn`},
 			},
-			Guidance: "确认增长源(日志/缓存/临时文件);处置顺序:清理过期数据 -> 扩容 -> 补 90% 水位告警。"},
+			Guidance:      "确认增长源(日志/缓存/临时文件);处置顺序:清理过期数据 -> 扩容 -> 补 90% 水位告警。",
+			Preconditions: "已确认分区容量与增长源(快照证据可核对);清理目标有近期备份;非业务高峰。",
+			Impact:        "清理缓存降低 5-10 分钟命中率;扩容需挂载新盘,不影响在线进程。",
+			Rollback:      "清理前保留待删目录清单;扩容不可逆,回滚=从备份恢复数据目录。"},
 		{ID: "rb-oom", Title: "进程内存溢出 OOM",
 			Keywords: []string{"oom", "killed", "memory", "内存", "溢出", "泄漏"},
 			Steps: []Step{
 				{Name: "扫描 OOM 与内存告警日志", Action: model.ActionSearchLines, Pattern: "oom|out of memory|killed", Evidence: `(?i)oom|memory|killed`},
 			},
-			Guidance: "区分持续增长(泄漏)与瞬时峰值;处置:限制并发/调大限额 -> 修泄漏 -> 补内存告警。"},
+			Guidance:      "区分持续增长(泄漏)与瞬时峰值;处置:限制并发/调大限额 -> 修泄漏 -> 补内存告警。",
+			Preconditions: "已确认 OOM 进程与内存限额(快照证据);限额调整需评估业务并发峰值。",
+			Impact:        "调大内存限额影响同节点其它容器配额;限流影响并发吞吐。",
+			Rollback:      "限额可回调;限流参数记录原值即可回滚;泄漏修复需回滚代码版本。"},
 		{ID: "rb-cert-expiry", Title: "证书过期",
 			Keywords: []string{"证书", "cert", "tls", "ssl", "过期", "handshake"},
 			Steps: []Step{
 				{Name: "扫描证书相关错误", Action: model.ActionSearchLines, Pattern: "certificate|expired|x509|handshake", Evidence: `(?i)certificate|expired|x509`},
 			},
-			Guidance: "确认到期域名与证书链;处置:轮换证书 -> 加 30 天到期监控。"},
+			Guidance:      "确认到期域名与证书链;处置:轮换证书 -> 加 30 天到期监控。",
+			Preconditions: "已确认过期域名与新证书可用(openssl x509 -noout -dates);私钥权限就绪。",
+			Impact:        "轮换过程秒级连接中断;配置错误的证书会扩大故障面。",
+			Rollback:      "旧证书文件保留 30 天,回滚=恢复旧路径并 reload 网关。"},
 		{ID: "rb-5xx", Title: "服务 5xx 错误率升高",
 			Keywords: []string{"5xx", "502", "503", "504", "http", "错误率", "网关"},
 			Guidance: "分面排查:上游依赖 / 网关超时配置 / 本机 panic 与连接池;502 偏后端挂,504 偏超时。"},
