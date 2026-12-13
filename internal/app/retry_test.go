@@ -37,7 +37,7 @@ func needsReviewFixture(t *testing.T) (*storage.SQLiteStore, string, string) {
 
 func TestB12SameSnapshotRetry(t *testing.T) {
 	store, jobID, incID := needsReviewFixture(t)
-	if err := app.NewPlatformService(store).RetryIncident(incID, ""); err != nil {
+	if err := app.NewPlatformService(store).RetryIncident(incID, "", "op"); err != nil {
 		t.Fatal(err)
 	}
 	job, _ := store.GetJob(jobID)
@@ -52,7 +52,7 @@ func TestB12SameSnapshotRetry(t *testing.T) {
 
 func TestB12RecollectChangesSnapshot(t *testing.T) {
 	store, jobID, incID := needsReviewFixture(t)
-	if err := app.NewPlatformService(store).RetryIncident(incID, "evs-new0000000002"); err != nil {
+	if err := app.NewPlatformService(store).RetryIncident(incID, "evs-new0000000002", "op"); err != nil {
 		t.Fatal(err)
 	}
 	job, _ := store.GetJob(jobID)
@@ -69,7 +69,7 @@ func TestB12RetryConcurrentOnlyOnce(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			errs <- app.NewPlatformService(store).RetryIncident(incID, "")
+			errs <- app.NewPlatformService(store).RetryIncident(incID, "", "op")
 		}()
 	}
 	wg.Wait()

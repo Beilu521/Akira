@@ -160,6 +160,22 @@ var migrations = []migration{
 			`CREATE INDEX IF NOT EXISTS idx_runbook_candidates_status ON runbook_candidates(status)`,
 		},
 	},
+	{
+		version: 7,
+		stmts: []string{
+			// 审计入库(D03 迭代):审批/重试等写操作的持久留痕,slog 之外的机器可查账本
+			`CREATE TABLE IF NOT EXISTS audit_log (
+				id          INTEGER PRIMARY KEY AUTOINCREMENT,
+				action      TEXT NOT NULL,
+				actor       TEXT NOT NULL DEFAULT '',
+				role        TEXT NOT NULL DEFAULT '',
+				incident_id TEXT NOT NULL DEFAULT '',
+				detail      TEXT NOT NULL DEFAULT '',
+				created_ms  INTEGER NOT NULL
+			)`,
+			`CREATE INDEX IF NOT EXISTS idx_audit_action ON audit_log(action, created_ms)`,
+		},
+	},
 }
 
 // applyMigrations 幂等应用全部未执行迁移;每个版本一个事务。

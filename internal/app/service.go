@@ -206,17 +206,34 @@ func (s *PlatformService) ApprovalList(incidentID string, limit int) ([]*storage
 
 // RetryIncident 操作者复核后的重跑(B12):从事件定位最新任务,
 // newSnapshotID 为空走同快照重试,非空走重新采证(调用方负责先发布新快照)。
-func (s *PlatformService) RetryIncident(incidentID, newSnapshotID string) error {
+// actor 记入审计台账(迭代 A);审计失败不阻断重试,由 slog 兜底。
+func (s *PlatformService) RetryIncident(incidentID, newSnapshotID, actor string) error {
 	jobs, err := s.store.RecentJobs(500)
 	if err != nil {
 		return err
 	}
+	var target *model.Job
 	for _, j := range jobs {
 		if j.IncidentID == incidentID {
-			return s.store.RetryJob(j.ID, newSnapshotID, time.Now())
+			target = j
+			break
 		}
 	}
-	return fmt.Errorf("事件 %s 没有可重试的任务", incidentID)
+	if target == nil {
+		return fmt.Errorf("事件 %s 没有可重试的任务", incidentID)
+	}
+	if err := s.store.RetryJob(target.ID, newSnapshotID, time.Now()); err != nil {
+		return err
+	}
+	mode := "same_snapshot"
+	if newSnapshotID != "" {
+		mode = "recollect"
+	}
+	if aerr := s.store.RecordAudit("retry", actor, "", incidentID, map[string]any{
+		"job_id": target.ID, "mode": mode, "snapshot_id": newSnapshotID}); aerr != nil {
+		return fmt.Errorf("重试已生效但审计落库失败(需人工核对): %w", aerr)
+	}
+	return nil
 }
 
 // HealthReport 区分进程活跃与依赖就绪(B07/D03 迭代):liveness 看 Alive,
@@ -271,6 +288,11 @@ func (s *PlatformService) Approve(incidentID string, actionIndex int64, approver
 	actionText := rep.Actions[actionIndex]
 	if err := s.store.GrantApproval(inc.ID, actionIndex, actionText, approver, note); err != nil {
 		return "", err
+	}
+	// 迭代 A:审批写入审计台账;失败不撤销审批但必须显式报错,由调用方复核
+	if aerr := s.store.RecordAudit("approve", approver, "", inc.ID, map[string]any{
+		"action_index": actionIndex, "action": actionText, "note": note}); aerr != nil {
+		return "", fmt.Errorf("审批已记账但审计落库失败(需人工核对): %w", aerr)
 	}
 	return actionText, nil
 }
