@@ -5,6 +5,7 @@ package httpapi
 // 认证:配置了 token 时所有 /api 请求必须携带 Authorization: Bearer <token>。
 
 import (
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -15,6 +16,12 @@ import (
 
 // New 构建 Gin 引擎;token 为空表示不做认证(仅限回环监听场景)。
 func New(svc *app.PlatformService, token string) *gin.Engine {
+	return NewWithRoles(svc, token, "")
+}
+
+// NewWithRoles 构建 Gin 引擎并启用 viewer/operator 分级访问(D03):
+// operator(AuthToken)可查询+写操作;viewer(ViewerToken)仅查询;两者都空 = 不认证。
+func NewWithRoles(svc *app.PlatformService, operatorToken, viewerToken string) *gin.Engine {
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
 	r.Use(gin.Recovery())
@@ -22,106 +29,125 @@ func New(svc *app.PlatformService, token string) *gin.Engine {
 		c.Data(200, "text/html; charset=utf-8", []byte(app.DashboardHTML()))
 	})
 
-	auth := func(c *gin.Context) {
-		if token == "" {
-			c.Next()
-			return
+	roleOf := func(header string) (string, bool) {
+		if operatorToken != "" && header == "Bearer "+operatorToken {
+			return "operator", true
 		}
-		h := c.GetHeader("Authorization")
-		if h == "Bearer "+token {
-			c.Next()
-			return
+		if viewerToken != "" && header == "Bearer "+viewerToken {
+			return "viewer", true
 		}
-		c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return "", false
+	}
+	auth := func(requireOperator bool) gin.HandlerFunc {
+		return func(c *gin.Context) {
+			if operatorToken == "" && viewerToken == "" {
+				c.Next() // 未配置认证:保持本机回环场景兼容
+				return
+			}
+			role, ok := roleOf(c.GetHeader("Authorization"))
+			if !ok {
+				c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+				return
+			}
+			if requireOperator && role != "operator" {
+				c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "operator role required"})
+				return
+			}
+			c.Next()
+		}
+	}
+	audit := func(c *gin.Context, action string, detail any) {
+		role, _ := c.Get("role")
+		slog.Info("audit", "action", action, "role", role, "ip", c.ClientIP(), "detail", detail)
 	}
 	limit := int64(64 << 10)
-	api := r.Group("/api", auth)
-	{
-		api.GET("/incidents", func(c *gin.Context) {
-			counts, err := svc.IncidentCounts()
-			if err != nil {
-				c.JSON(500, gin.H{"error": err.Error()})
-				return
+	api := r.Group("/api")
+	api.GET("/incidents", auth(false), func(c *gin.Context) {
+		counts, err := svc.IncidentCounts()
+		if err != nil {
+			c.JSON(500, gin.H{"error": err.Error()})
+			return
+		}
+		recent, err := svc.IncidentListFiltered(limitParam(c, 50, 500),
+			c.Query("status"), c.Query("severity"), c.Query("rule_id"))
+		if err != nil {
+			c.JSON(500, gin.H{"error": err.Error()})
+			return
+		}
+		c.JSON(200, gin.H{"counts": counts, "incidents": recent})
+	})
+	api.GET("/incident/:id", auth(false), func(c *gin.Context) {
+		detail, err := svc.Incident(c.Param("id"))
+		if err != nil {
+			c.JSON(404, gin.H{"error": err.Error()})
+			return
+		}
+		c.JSON(200, detail)
+	})
+	api.GET("/jobs", auth(false), func(c *gin.Context) {
+		jobs, err := svc.JobList(limitParam(c, 50, 500))
+		if err != nil {
+			c.JSON(500, gin.H{"error": err.Error()})
+			return
+		}
+		c.JSON(200, gin.H{"jobs": app.PublicJobs(jobs)})
+	})
+	api.GET("/notifications", auth(false), func(c *gin.Context) {
+		notices, err := svc.NotificationList(limitParam(c, 50, 500))
+		if err != nil {
+			c.JSON(500, gin.H{"error": err.Error()})
+			return
+		}
+		c.JSON(200, gin.H{"notifications": app.PublicNotifications(notices)})
+	})
+	api.GET("/export", auth(false), func(c *gin.Context) {
+		list, err := svc.IncidentListFiltered(limitParam(c, 100, 1000),
+			c.Query("status"), c.Query("severity"), c.Query("rule_id"))
+		if err != nil {
+			c.JSON(500, gin.H{"error": err.Error()})
+			return
+		}
+		c.Header("Content-Disposition", `attachment; filename="akira-incidents.json"`)
+		c.JSON(200, gin.H{"incidents": list})
+	})
+	api.GET("/approvals", auth(false), func(c *gin.Context) {
+		approvals, err := svc.ApprovalList(c.Query("incident_id"), limitParam(c, 50, 500))
+		if err != nil {
+			c.JSON(500, gin.H{"error": err.Error()})
+			return
+		}
+		c.JSON(200, gin.H{"approvals": app.PublicApprovals(approvals)})
+	})
+	api.POST("/approve", auth(true), func(c *gin.Context) {
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, limit)
+		var req struct {
+			IncidentID  string `json:"incident_id"`
+			ActionIndex int64  `json:"action_index"`
+			Approver    string `json:"approver"`
+			Note        string `json:"note"`
+		}
+		if err := c.ShouldBindJSON(&req); err != nil {
+			c.JSON(400, gin.H{"error": "invalid JSON body: " + err.Error()})
+			return
+		}
+		action, err := svc.Approve(req.IncidentID, req.ActionIndex, req.Approver, req.Note)
+		if err != nil {
+			code := 500
+			msg := err.Error()
+			switch {
+			case strings.Contains(msg, "required") || strings.Contains(msg, "out of range"):
+				code = 400
+			case strings.Contains(msg, "already approved") || strings.Contains(msg, "no report"):
+				code = 409
 			}
-			recent, err := svc.IncidentListFiltered(limitParam(c, 50, 500),
-				c.Query("status"), c.Query("severity"), c.Query("rule_id"))
-			if err != nil {
-				c.JSON(500, gin.H{"error": err.Error()})
-				return
-			}
-			c.JSON(200, gin.H{"counts": counts, "incidents": recent})
-		})
-		api.GET("/incident/:id", func(c *gin.Context) {
-			detail, err := svc.Incident(c.Param("id"))
-			if err != nil {
-				c.JSON(404, gin.H{"error": err.Error()})
-				return
-			}
-			c.JSON(200, detail)
-		})
-		api.GET("/jobs", func(c *gin.Context) {
-			jobs, err := svc.JobList(limitParam(c, 50, 500))
-			if err != nil {
-				c.JSON(500, gin.H{"error": err.Error()})
-				return
-			}
-			c.JSON(200, gin.H{"jobs": app.PublicJobs(jobs)})
-		})
-		api.GET("/notifications", func(c *gin.Context) {
-			notices, err := svc.NotificationList(limitParam(c, 50, 500))
-			if err != nil {
-				c.JSON(500, gin.H{"error": err.Error()})
-				return
-			}
-			c.JSON(200, gin.H{"notifications": app.PublicNotifications(notices)})
-		})
-		api.GET("/export", func(c *gin.Context) {
-			list, err := svc.IncidentListFiltered(limitParam(c, 100, 1000),
-				c.Query("status"), c.Query("severity"), c.Query("rule_id"))
-			if err != nil {
-				c.JSON(500, gin.H{"error": err.Error()})
-				return
-			}
-			c.Header("Content-Disposition", `attachment; filename="akira-incidents.json"`)
-			c.JSON(200, gin.H{"incidents": list})
-		})
-		api.GET("/approvals", func(c *gin.Context) {
-			approvals, err := svc.ApprovalList(c.Query("incident_id"), limitParam(c, 50, 500))
-			if err != nil {
-				c.JSON(500, gin.H{"error": err.Error()})
-				return
-			}
-			c.JSON(200, gin.H{"approvals": app.PublicApprovals(approvals)})
-		})
-		api.POST("/approve", func(c *gin.Context) {
-			c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, limit)
-			var req struct {
-				IncidentID  string `json:"incident_id"`
-				ActionIndex int64  `json:"action_index"`
-				Approver    string `json:"approver"`
-				Note        string `json:"note"`
-			}
-			if err := c.ShouldBindJSON(&req); err != nil {
-				c.JSON(400, gin.H{"error": "invalid JSON body: " + err.Error()})
-				return
-			}
-			action, err := svc.Approve(req.IncidentID, req.ActionIndex, req.Approver, req.Note)
-			if err != nil {
-				code := 500
-				msg := err.Error()
-				switch {
-				case strings.Contains(msg, "required") || strings.Contains(msg, "out of range"):
-					code = 400
-				case strings.Contains(msg, "already approved") || strings.Contains(msg, "no report"):
-					code = 409
-				}
-				c.JSON(code, gin.H{"error": msg})
-				return
-			}
-			c.JSON(200, gin.H{"status": "granted", "incident_id": req.IncidentID,
-				"action_index": req.ActionIndex, "action": action})
-		})
-	}
+			c.JSON(code, gin.H{"error": msg})
+			return
+		}
+		audit(c, "approve", map[string]any{"incident_id": req.IncidentID,
+			"action_index": req.ActionIndex, "approver": req.Approver})
+		c.JSON(200, gin.H{"status": "granted", "incident_id": req.IncidentID,
+			"action_index": req.ActionIndex, "action": action})
+	})
 	return r
 }
 

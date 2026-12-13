@@ -7,6 +7,7 @@ package app
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -16,21 +17,61 @@ import (
 // 与 Gin 传输层共用同一服务实现与 URL 合同)。
 type Dashboard struct {
 	svc *PlatformService
+	// D03:分级访问令牌 —— operator 可查询+审批,viewer 仅查询;都空 = 不认证(回环场景)。
+	authOperator string
+	authViewer   string
 }
 
 func NewDashboard(svc *PlatformService) *Dashboard {
 	return &Dashboard{svc: svc}
 }
 
+// SetAuth 配置分级令牌(D03);Gin 与 stdlib 两条传输共用同一策略。
+func (d *Dashboard) SetAuth(operatorToken, viewerToken string) *Dashboard {
+	d.authOperator, d.authViewer = operatorToken, viewerToken
+	return d
+}
+
+// authorize 校验 Bearer 令牌并返回角色;noAuth 表示未配置认证(放行)。
+func (d *Dashboard) authorize(r *http.Request, requireOperator bool) (role string, code int, msg string) {
+	if d.authOperator == "" && d.authViewer == "" {
+		return "", 0, ""
+	}
+	h := r.Header.Get("Authorization")
+	switch {
+	case d.authOperator != "" && h == "Bearer "+d.authOperator:
+		role = "operator"
+	case d.authViewer != "" && h == "Bearer "+d.authViewer:
+		role = "viewer"
+	default:
+		return "", http.StatusUnauthorized, "unauthorized"
+	}
+	if requireOperator && role != "operator" {
+		return role, http.StatusForbidden, "operator role required"
+	}
+	return role, 0, ""
+}
+
 // Register 注册全部 REST 路由。
 func (d *Dashboard) Register(mux *http.ServeMux) {
-	mux.HandleFunc("GET /api/incidents", d.listIncidents)
-	mux.HandleFunc("GET /api/incident/{id}", d.getIncident)
-	mux.HandleFunc("GET /api/jobs", d.listJobs)
-	mux.HandleFunc("GET /api/notifications", d.listNotifications)
-	mux.HandleFunc("GET /api/approvals", d.listApprovals)
-	mux.HandleFunc("GET /api/export", d.exportIncidents)
-	mux.HandleFunc("POST /api/approve", d.approve)
+	mux.HandleFunc("GET /api/incidents", d.guard(false, d.listIncidents))
+	mux.HandleFunc("GET /api/incident/{id}", d.guard(false, d.getIncident))
+	mux.HandleFunc("GET /api/jobs", d.guard(false, d.listJobs))
+	mux.HandleFunc("GET /api/notifications", d.guard(false, d.listNotifications))
+	mux.HandleFunc("GET /api/approvals", d.guard(false, d.listApprovals))
+	mux.HandleFunc("GET /api/export", d.guard(false, d.exportIncidents))
+	mux.HandleFunc("POST /api/approve", d.guard(true, d.approve))
+}
+
+// guard 为 stdlib 路由套上分级鉴权(D03),与 Gin 传输同一策略。
+func (d *Dashboard) guard(requireOperator bool, fn http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if _, code, msg := d.authorize(r, requireOperator); code != 0 {
+			writeErr(w, code, msg)
+			return
+		}
+		fn(w, r)
+	}
 }
 
 // Index 输出内嵌单页仪表盘。
@@ -161,6 +202,9 @@ func (d *Dashboard) approve(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, code, msg)
 		return
 	}
+	// D03:写操作审计留痕(谁、对哪个事件、批准了哪个动作)
+	slog.Info("audit", "action", "approve", "incident_id", req.IncidentID,
+		"action_index", req.ActionIndex, "approver", req.Approver)
 	writeJSON(w, map[string]any{"status": "granted", "incident_id": req.IncidentID,
 		"action_index": req.ActionIndex, "action": action})
 }

@@ -266,7 +266,7 @@ func StartRuntime(cfg *Config, creds Credentials, opts ...RuntimeOption) (*Runti
 		if rt.apiFactory != nil {
 			api = rt.apiFactory(cfg, svc)
 		} else {
-			dash := NewDashboard(svc)
+			dash := NewDashboard(svc).SetAuth(cfg.Server.AuthToken, cfg.Server.ViewerToken)
 			dash.Register(mux)
 			api = http.HandlerFunc(dash.Index)
 		}

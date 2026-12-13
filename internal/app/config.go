@@ -58,9 +58,10 @@ type Config struct {
 		CPUs                  string `yaml:"cpus"` // CPU 配额,如 0.5(上限 2)
 	} `yaml:"executor"`
 	Server struct {
-		Enabled   bool   `yaml:"enabled"`
-		Addr      string `yaml:"addr"`
-		AuthToken string `yaml:"auth_token"` // 非空时 API 需要 Bearer 认证(任务10)
+		Enabled     bool   `yaml:"enabled"`
+		Addr        string `yaml:"addr"`
+		AuthToken   string `yaml:"auth_token"`   // operator 级:查询+审批/写操作
+		ViewerToken string `yaml:"viewer_token"` // viewer 级:仅查询(D03)
 	} `yaml:"server"`
 	Notifications struct {
 		Enabled        bool   `yaml:"enabled"`

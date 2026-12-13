@@ -57,7 +57,7 @@ func runStart(lite, fromStart bool) error {
 
 	rt, err := app.StartRuntime(cfg, creds, app.WithAPIHandlerFactory(
 		func(cfg *app.Config, svc *app.PlatformService) http.Handler {
-			return httpapi.New(svc, cfg.Server.AuthToken)
+			return httpapi.NewWithRoles(svc, cfg.Server.AuthToken, cfg.Server.ViewerToken)
 		}))
 	if err != nil {
 		return err
