@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"akira-reference/internal/app"
 	"akira-reference/internal/storage"
 
 	"github.com/spf13/cobra"
@@ -107,10 +108,11 @@ func runbookAddCmd() *cobra.Command {
 
 func runbookApproveCmd() *cobra.Command {
 	var id int64
-	var reviewer string
+	var reviewer, evalCases string
+	var force bool
 	cmd := &cobra.Command{
-		Use:   "runbook-approve --id <n> --reviewer <name>",
-		Short: "批准候选(下次启动并入检索;须填审核人留审计)",
+		Use:   "runbook-approve --id <n> --reviewer <name> [--eval-cases cases.jsonl]",
+		Short: "批准候选(可选先跑标注集评估,Top-1 下降拒绝;须填审核人留审计)",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if reviewer == "" {
 				return fmt.Errorf("missing --reviewer")
@@ -120,7 +122,11 @@ func runbookApproveCmd() *cobra.Command {
 				return err
 			}
 			defer done()
-			if err := store.SetRunbookCandidateStatus(id, storage.RunbookApproved, reviewer); err != nil {
+			summary, err := app.ApproveCandidateWithGate(store, id, reviewer, evalCases, force)
+			if summary != "" {
+				fmt.Println(summary)
+			}
+			if err != nil {
 				return err
 			}
 			fmt.Printf("候选 #%d 已批准(下次启动并入检索)。历史报告按 RunbookID 可追溯当时版本。\n", id)
@@ -129,6 +135,8 @@ func runbookApproveCmd() *cobra.Command {
 	}
 	cmd.Flags().Int64Var(&id, "id", 0, "候选编号(必填)")
 	cmd.Flags().StringVar(&reviewer, "reviewer", "", "审核人(必填)")
+	cmd.Flags().StringVar(&evalCases, "eval-cases", "", "批准前评估用的标注集(JSONL,可选)")
+	cmd.Flags().BoolVar(&force, "force", false, "跳过评估下降的拒绝(谨慎使用)")
 	return cmd
 }
 
