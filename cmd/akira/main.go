@@ -39,6 +39,7 @@ var (
 	configFile  string // --config 全局参数
 	verboseFlag bool   // --verbose 全局参数:打开 slog debug 级别,看轮询/重试等内部细节
 	mockFlag    bool   // --mock 全局参数:用内置假 LLM,离线演示/测试全链路(不消耗真实 API)
+	logFormat   string // --log-format 全局参数:text | json(迭代 C:运维事件机器可读)
 )
 
 func main() {
@@ -79,6 +80,7 @@ func newRootCommand() *cobra.Command {
 	root.PersistentFlags().StringVar(&configFile, "config", "configs/config.yaml", "配置文件路径")
 	root.PersistentFlags().BoolVarP(&verboseFlag, "verbose", "v", false, "输出 debug 级别日志(轮询/重试等内部细节)")
 	root.PersistentFlags().BoolVar(&mockFlag, "mock", false, "用内置假 LLM 替代真实 API(离线演示/测试全链路)")
+	root.PersistentFlags().StringVar(&logFormat, "log-format", "text", "日志格式: text | json(迭代 C)")
 	// PersistentPreRun 在每个子命令执行前跑:全局只做一件事 —— 按参数装配结构化日志
 	root.PersistentPreRun = func(cmd *cobra.Command, args []string) {
 		setupLogger()
@@ -88,16 +90,26 @@ func newRootCommand() *cobra.Command {
 }
 
 // setupLogger 配置 log/slog(标准库结构化日志):
-//   - 默认 info 级别,输出到 stderr
+//   - 默认 info 级别,text 输出到 stderr
 //   - --verbose 时降到 debug,能看到 watcher 轮询细节、LLM 重试过程等
-//
-// 约定:用户看得懂的界面(告警/报告)用 fmt 打印;slog 只记运维事件(排障视角)
+//   - --log-format json 切 JSONHandler(迭代 C):审计/运维事件机器可读,
+//     供采集器/告警规则消费;审计内容与 text 模式完全一致
 func setupLogger() {
 	level := slog.LevelInfo
 	if verboseFlag {
 		level = slog.LevelDebug
 	}
-	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level})))
+	var handler slog.Handler
+	switch strings.ToLower(logFormat) {
+	case "json":
+		handler = slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: level})
+	case "", "text":
+		handler = slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level})
+	default:
+		fmt.Fprintf(os.Stderr, "未知 --log-format %q(允许 text|json),按 text 继续\n", logFormat)
+		handler = slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level})
+	}
+	slog.SetDefault(slog.New(handler))
 }
 
 // ===== 公共依赖组装 =====
