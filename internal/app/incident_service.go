@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"akira-reference/internal/evidence"
 	"akira-reference/internal/metrics"
 	"akira-reference/internal/model"
 )
@@ -81,9 +82,17 @@ func (s *Scheduler) SubmitAlert(a model.Alert, recent []string) (incidentID stri
 	if s.evidence == nil {
 		return "", false, fmt.Errorf("evidence service not configured")
 	}
-	set, cleanup, err := s.evidence.CaptureForSource(a.File, recent, int64(a.LineNo))
-	if err != nil {
-		return "", false, err // 快照发布失败:事件未入库,明确报错(不宣称已接收)
+	// F01:实时流带触发行字节偏移 → 窗口对准触发行;偏移未知退回旧行号/尾部逻辑
+	var set *evidence.Set
+	var cleanup func()
+	var capErr error
+	if a.ByteOffset > 0 {
+		set, cleanup, capErr = s.evidence.CaptureForSourceAt(a.File, recent, a.ByteOffset)
+	} else {
+		set, cleanup, capErr = s.evidence.CaptureForSource(a.File, recent, int64(a.LineNo))
+	}
+	if capErr != nil {
+		return "", false, capErr // 快照发布失败:事件未入库,明确报错(不宣称已接收)
 	}
 	jobID := newID("job")
 	if _, err := s.store.SubmitIncidentWithSnapshot(inc, jobID, set.ID, s.cfg.AggregateWindow, time.Now()); err != nil {

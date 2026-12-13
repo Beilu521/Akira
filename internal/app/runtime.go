@@ -326,7 +326,12 @@ func (r *Runtime) Run(ctx context.Context) error {
 	}
 
 	// 采集:多文件行流合流(生产者关闭 channel,等待全部源退出的协调者关闭)
-	type taggedLine struct{ path, line string }
+	// F01:合流携带行的源文件字节偏移,供大日志窗口对准触发行
+	type taggedLine struct {
+		path   string
+		line   string
+		offset int64
+	}
 	merged := make(chan taggedLine, 256)
 	var tailers sync.WaitGroup
 	tailErr := make(chan error, 1)
@@ -336,7 +341,7 @@ func (r *Runtime) Run(ctx context.Context) error {
 		go func() {
 			defer tailers.Done()
 			w := watcher.NewWithOptions(path, time.Duration(r.cfg.Watch.PollIntervalMS)*time.Millisecond, int64(r.cfg.Watch.MaxLineBytes))
-			ch, err := w.Tail(wctx, r.cfg.Watch.FromStart)
+			ch, err := w.TailEvents(wctx, r.cfg.Watch.FromStart)
 			if err != nil {
 				select {
 				case tailErr <- err:
@@ -344,9 +349,9 @@ func (r *Runtime) Run(ctx context.Context) error {
 				}
 				return
 			}
-			for line := range ch {
+			for ev := range ch {
 				select {
-				case merged <- taggedLine{path: path, line: line}:
+				case merged <- taggedLine{path: path, line: ev.Text, offset: ev.Offset}:
 				case <-wctx.Done():
 					return
 				}
@@ -361,7 +366,7 @@ func (r *Runtime) Run(ctx context.Context) error {
 	go func() {
 		defer close(consumerDone)
 		for tl := range merged {
-			r.submitLine(tl.path, tl.line)
+			r.submitLine(tl.path, tl.line, tl.offset)
 		}
 	}()
 
@@ -378,7 +383,7 @@ func (r *Runtime) Run(ctx context.Context) error {
 		collector.SetLogf(r.logfOf())
 		go func() {
 			defer close(k8sDone)
-			_ = collector.Run(wctx, func(line string) { r.submitLine(source, line) })
+			_ = collector.Run(wctx, func(line string) { r.submitLine(source, line, 0) })
 		}()
 	}
 
@@ -464,7 +469,7 @@ func (r *Runtime) Run(ctx context.Context) error {
 }
 
 // submitLine 单行 → 规则检测 → 事件提交;数据库不可写时记录可观测状态(不静默)。
-func (r *Runtime) submitLine(path, line string) {
+func (r *Runtime) submitLine(path, line string, byteOffset int64) {
 	// D01:JSON 结构化日志行先归一化再检测;纯文本原样通过。
 	line = NormalizeSourceLine(line)
 	matches := r.detector.Match(line)
@@ -482,13 +487,14 @@ func (r *Runtime) submitLine(path, line string) {
 
 	for _, m := range matches {
 		id, merged, err := r.sched.SubmitAlert(model.Alert{
-			Time:      time.Now(),
-			RuleID:    m.Rule.ID,
-			Component: m.Rule.Component,
-			Severity:  m.Rule.Severity,
-			Line:      line,
-			File:      path,
-			LineNo:    m.LineNo,
+			Time:       time.Now(),
+			RuleID:     m.Rule.ID,
+			Component:  m.Rule.Component,
+			Severity:   m.Rule.Severity,
+			Line:       line,
+			File:       path,
+			LineNo:     m.LineNo,
+			ByteOffset: byteOffset, // F01:实时流由 watcher 提供触发行字节偏移
 		}, recent)
 		if err != nil {
 			r.log("[runtime] 事件提交失败(采集暂停风险): rule=%s err=%v", m.Rule.ID, err)

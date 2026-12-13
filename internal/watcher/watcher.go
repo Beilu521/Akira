@@ -19,31 +19,70 @@ const DefaultMaxLineBytes = 65536
 // 半行缓冲超过 maxLineBytes 时强制截断为可观察的标记行,不无限累积(任务7)。
 // 单独成纯函数:tail 状态机的核心切口必须可测 —— fuzz 用"重组还原输入"不变量轰炸它
 func splitLines(pending, data string, maxLineBytes int64) (lines []string, newPending string) {
-	data = pending + data
-	idx := strings.LastIndexByte(data, '\n')
+	events, np, _ := splitLinesPos(0, pending, data, maxLineBytes)
+	if len(events) == 0 {
+		return nil, np
+	}
+	out := make([]string, 0, len(events))
+	for _, e := range events {
+		out = append(out, e.Text)
+	}
+	return out, np
+}
+
+// LineEvent 是一行及其在源文件中的起始字节偏移(F01):
+// 大日志的取证窗口由它对准触发告警的那一行,而不是盲取文件尾部。
+type LineEvent struct {
+	Text   string
+	Offset int64
+}
+
+// splitLinesPos 是 splitLines 的带偏移版本(F01):
+// pendingOffset 是 pending 半行在源文件中的起始偏移(pending 为空时等于本块起点),
+// 返回每行的绝对起始偏移与新的半行及其偏移。
+// 截断标记行的偏移按"原始行"推进 —— 标记替换不改变文件字节位置。
+func splitLinesPos(pendingOffset int64, pending, data string, maxLineBytes int64) (events []LineEvent, newPending string, newPendingOffset int64) {
+	combined := pending + data
+	idx := strings.LastIndexByte(combined, '\n')
 	if idx < 0 {
-		if int64(len(data)) > maxLineBytes {
-			return []string{truncationMarker(len(data))}, ""
+		if int64(len(combined)) > maxLineBytes {
+			return []LineEvent{{Text: truncationMarker(len(combined)), Offset: pendingOffset}}, "", 0
 		}
-		return nil, data
+		return nil, combined, pendingOffset
 	}
-	for _, ln := range strings.Split(data[:idx], "\n") {
-		if int64(len(ln)) > maxLineBytes {
-			ln = truncationMarker(len(ln))
+	cur := pendingOffset
+	for _, raw := range strings.Split(combined[:idx], "\n") {
+		ln := raw
+		if int64(len(raw)) > maxLineBytes {
+			ln = truncationMarker(len(raw))
 		}
-		lines = append(lines, strings.TrimSuffix(ln, "\r"))
+		events = append(events, LineEvent{Text: strings.TrimSuffix(ln, "\r"), Offset: cur})
+		cur += int64(len(raw) + 1) // 按"原始行+换行"推进,截断替换不影响后续偏移
 	}
-	newPending = data[idx+1:]
+	newPending = combined[idx+1:]
 	if int64(len(newPending)) > maxLineBytes {
-		lines = append(lines, truncationMarker(len(newPending)))
+		events = append(events, LineEvent{Text: truncationMarker(len(newPending)), Offset: cur})
 		newPending = ""
+		return events, "", cur
 	}
-	return lines, newPending
+	return events, newPending, cur
 }
 
 // truncationMarker 超长行的可观察截断标记(带原始长度,便于排查)。
 func truncationMarker(n int) string {
 	return fmt.Sprintf("[line truncated: %d bytes exceeded max]", n)
+}
+
+// sendEvents 把一批带偏移的行送入输出队列(F01);语义与 sendLines 相同。
+func sendEvents(ctx context.Context, out chan<- LineEvent, events []LineEvent) bool {
+	for _, e := range events {
+		select {
+		case out <- e:
+		case <-ctx.Done():
+			return false
+		}
+	}
+	return true
 }
 
 // sendLines 把一批行送入输出队列;ctx 取消时立即返回 false,调用方据此退出生产循环。
@@ -89,7 +128,29 @@ func NewWithOptions(path string, interval time.Duration, maxLineBytes int64) *Wa
 
 // Tail 开始跟随文件,返回只读行流;ctx 取消后 goroutine 退出并关闭 channel
 // fromStart: true = 从文件头开始读(适合测试/复盘);false = 从当前末尾开始(经典 tail -f 语义)
+// 只关心文本的调用方沿用本接口(F01);需要行位置用 TailEvents。
 func (w *Watcher) Tail(ctx context.Context, fromStart bool) (<-chan string, error) {
+	evs, err := w.TailEvents(ctx, fromStart)
+	if err != nil {
+		return nil, err
+	}
+	out := make(chan string, 256)
+	go func() {
+		defer close(out)
+		for e := range evs {
+			select {
+			case out <- e.Text:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	return out, nil
+}
+
+// TailEvents 开始跟随文件并返回"文本 + 源文件字节偏移"行流(F01):
+// 大日志的取证窗口据此对准触发告警的那一行。其余语义与 Tail 一致。
+func (w *Watcher) TailEvents(ctx context.Context, fromStart bool) (<-chan LineEvent, error) {
 	// 启动前先确认文件存在,给调用方一个明确的错误
 	// (运行中文件消失是轮转的正常场景,不算错,循环里会等它回来)
 	if _, err := os.Stat(w.path); err != nil {
@@ -97,13 +158,14 @@ func (w *Watcher) Tail(ctx context.Context, fromStart bool) (<-chan string, erro
 	}
 
 	// 带缓冲:消费端(检测/分析)偶尔慢一点也不至于立刻阻塞
-	out := make(chan string, 256)
+	out := make(chan LineEvent, 256)
 
 	go func() {
 		defer close(out)
 
 		var offset int64        // 已读到的字节偏移量(轮询的核心状态)
 		var pending string      // 半行缓冲:还没等到换行符的尾巴,等下一轮拼上
+		var pendingOffset int64 // 半行在源文件中的起始偏移(F01);pending 为空时等于下一块起点
 		var lastModAt time.Time // 上次读到内容时文件的修改时间(轮转识别用,零额外 IO)
 
 		if !fromStart {
@@ -111,6 +173,7 @@ func (w *Watcher) Tail(ctx context.Context, fromStart bool) (<-chan string, erro
 				offset = st.Size() // tail -f 语义:只要新写入的
 			}
 		}
+		pendingOffset = offset
 
 		var f *os.File
 		defer func() {
@@ -136,7 +199,9 @@ func (w *Watcher) Tail(ctx context.Context, fromStart bool) (<-chan string, erro
 						f.Close()
 						f = nil
 					}
-					offset = 0 // 文件回来后从头读(tail -F 语义)
+					offset = 0   // 文件回来后从头读(tail -F 语义)
+					pending = "" // 旧文件的半行不属于新文件
+					pendingOffset = 0
 					continue
 				}
 				// B02 轮转识别:rename 后立即重建同名文件时,新文件大小可能 <= 旧 offset,
@@ -146,6 +211,7 @@ func (w *Watcher) Tail(ctx context.Context, fromStart bool) (<-chan string, erro
 					slog.Debug("watcher: 轮转检测(文件时间变化,疑似重建)", "path", w.path, "oldOffset", offset)
 					offset = 0
 					pending = ""
+					pendingOffset = 0
 					if f != nil {
 						f.Close()
 						f = nil
@@ -161,12 +227,16 @@ func (w *Watcher) Tail(ctx context.Context, fromStart bool) (<-chan string, erro
 					f = nf
 					if offset > st.Size() {
 						offset = 0 // 新文件比记录的 offset 还小 → 轮转/重建,从头读
+						pending = ""
+						pendingOffset = 0
 					}
 				}
 
 				if st.Size() < offset {
 					// 文件变小 → 被 truncate(如 logrotate copytruncate),从头读
 					offset = 0
+					pending = "" // 截断后旧半行失效,避免拼进新文件首行(F01)
+					pendingOffset = 0
 				}
 
 				if st.Size() == offset {
@@ -186,12 +256,18 @@ func (w *Watcher) Tail(ctx context.Context, fromStart bool) (<-chan string, erro
 				f.Close()
 				f = nil
 				if n > 0 {
+					// F01:pending 为空时,combined 的起点就是本块起点
+					if pending == "" {
+						pendingOffset = offset
+					}
+					blockStart := offset
 					offset += int64(n)
-					var lines []string
-					lines, pending = splitLines(pending, string(buf[:n]), w.maxLineBytes)
+					var events []LineEvent
+					events, pending, pendingOffset = splitLinesPos(pendingOffset, pending, string(buf[:n]), w.maxLineBytes)
+					_ = blockStart
 					// 发送必须可取消:满队列且下游停读时,裸发送会永远阻塞,
 					// ctx.Done 永远轮不到 —— goroutine 泄漏(A07)
-					if !sendLines(ctx, out, lines) {
+					if !sendEvents(ctx, out, events) {
 						return
 					}
 					// 记录读到内容时的文件时间,供后续"看似到末尾"时识别轮转

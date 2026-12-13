@@ -30,6 +30,20 @@ var k8sSourcePattern = regexp.MustCompile(`^k8s://`)
 // IsK8sSource 判断来源是否为 K8s 采集文本(而非宿主文件路径)。
 func IsK8sSource(sourceID string) bool { return k8sSourcePattern.MatchString(sourceID) }
 
+// CaptureForSourceAt 与 CaptureForSource 相同,但本地文件用触发行字节偏移
+// 作为窗口锚点(F01);k8s 来源忽略偏移走文本快照。
+// 锚点失效(轮转/截断)时快照仍会发布但 covered=no,由诊断侧按计划走证据缺失/复核。
+func (s *EvidenceService) CaptureForSourceAt(sourceID string, recent []string, byteOffset int64) (*evidence.Set, func(), error) {
+	if IsK8sSource(sourceID) {
+		return s.CaptureForSource(sourceID, recent)
+	}
+	set, err := evidence.CaptureWindowAt(sourceID, s.Root, evidence.MaxSnapshotBytes, byteOffset)
+	if err != nil {
+		return nil, func() {}, fmt.Errorf("发布文件证据快照失败(字节窗口): %w", err)
+	}
+	return set, func() { _ = os.RemoveAll(set.Root) }, nil
+}
+
 // CaptureForSource 发布快照。recent 是该来源最近收集的文本行(仅 K8s 来源使用);
 // 返回的 cleanup 供"快照未被任务使用"时立即回收。
 func (s *EvidenceService) CaptureForSource(sourceID string, recent []string, anchorLine ...int64) (*evidence.Set, func(), error) {
