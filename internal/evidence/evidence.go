@@ -144,6 +144,16 @@ func (s *Set) RelPath(evidenceID string) (string, error) {
 	return "", fmt.Errorf("未知证据 ID: %s", evidenceID)
 }
 
+// LineCount 返回证据总行数(F02:tail_lines 记账依据;未知 ID 拒绝)。
+func (s *Set) LineCount(evidenceID string) (int64, error) {
+	for _, it := range s.items {
+		if it.EvidenceID == evidenceID {
+			return it.Lines, nil
+		}
+	}
+	return 0, fmt.Errorf("未知证据 ID: %s", evidenceID)
+}
+
 // Verify 校验一条引用:属于本快照、清单哈希与当前文件实际哈希一致(改写可检测)、
 // 范围有效、摘录与保存的真实范围匹配。
 func (s *Set) Verify(ref model.EvidenceRef) error {

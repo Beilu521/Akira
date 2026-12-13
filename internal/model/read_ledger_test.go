@@ -1,6 +1,7 @@
 package model_test
 
-// A02:可见行账本 —— 只有模型真正读过的正文行才算可引用。
+// F02:可见性账本按证据 ID + 行号记账 ——
+// 同一快照内两处相同文本互不混用;截断未展示的行不入账。
 
 import (
 	"testing"
@@ -8,55 +9,70 @@ import (
 	"akira-reference/internal/model"
 )
 
-func TestReadLedgerCoversOnlyRecordedLines(t *testing.T) {
+func TestReadLedgerGrepLineNumbers(t *testing.T) {
 	l := model.NewReadLedger()
-	// grep 带行号输出；tail 纯文本；同一行规范化到同一条目
-	l.RecordOutput("2:ERROR disk no space left on device\n3:WARN gc running")
-	l.RecordOutput("tail plain line")
-	if !l.Covers("ERROR disk no space left on device") {
-		t.Fatal("grep line should be visible")
+	l.RecordGrepLines("ev-1", "2:ERROR disk no space left on device\n3:WARN gc running")
+	if !l.Covers("ev-1", 2, 2) || !l.Covers("ev-1", 3, 3) {
+		t.Fatal("recorded line numbers must be citable")
 	}
-	if !l.Covers("tail plain line") {
-		t.Fatal("tail line should be visible")
+	if l.Covers("ev-1", 4, 4) {
+		t.Fatal("unrecorded line must not be citable")
 	}
-	if l.Covers("ERROR certificate expired") {
-		t.Fatal("unreturned line must not be visible")
+	// file:N: 前缀(容器 grep 带路径)同样解析
+	l.RecordGrepLines("ev-2", "app.log:5:hello world")
+	if !l.Covers("ev-2", 5, 5) {
+		t.Fatal("file:N: prefix must be parsed")
 	}
-	if l.Covers("") {
-		t.Fatal("empty excerpt must not count as covered")
-	}
+	// 截断标记行无行号前缀,不入账
+	l.RecordGrepLines("ev-3", "[line truncated: 999 bytes exceeded max]")
 	if l.Len() != 3 {
-		t.Fatalf("ledger len=%d, want 3", l.Len())
+		t.Fatalf("truncation marker must not be recorded, len=%d", l.Len())
 	}
 }
 
-func TestReadLedgerCRLFAndBlankLines(t *testing.T) {
+func TestReadLedgerTailRange(t *testing.T) {
 	l := model.NewReadLedger()
-	l.RecordOutput("first\r\n\r\nthird\r\n")
-	if !l.Covers("first") || !l.Covers("third") {
-		t.Fatal("CRLF lines should be visible")
+	l.RecordTailRange("ev-1", 100, 3)
+	if !l.Covers("ev-1", 98, 100) {
+		t.Fatal("tail range must cover last n lines")
 	}
-	if l.Len() != 2 {
-		t.Fatalf("blank line must not be recorded, len=%d", l.Len())
+	if l.Covers("ev-1", 97, 97) {
+		t.Fatal("lines before tail range must not be visible")
 	}
-	// 多行引文:任一行不在账本即拒绝
-	if l.Covers("first\nthird") == false {
-		t.Fatal("multi-line excerpt all visible should pass")
+	// n 超过总行数 → 全文件
+	l.RecordTailRange("ev-2", 2, 500)
+	if !l.Covers("ev-2", 1, 2) {
+		t.Fatal("oversized tail must cover whole file")
 	}
-	if l.Covers("first\nunseen") {
-		t.Fatal("multi-line excerpt with unseen line must fail")
+}
+
+func TestReadLedgerSameTextDifferentPositions(t *testing.T) {
+	l := model.NewReadLedger()
+	l.RecordGrepLines("ev-1", "2:same error text")
+	// 同一文件另一处相同文本(第 7 行)未被读取 → 不可引用
+	if l.Covers("ev-1", 7, 7) {
+		t.Fatal("same text at another position must stay invisible")
+	}
+	if !l.Covers("ev-1", 2, 2) {
+		t.Fatal("read position must stay citable")
 	}
 }
 
 func TestReadLedgerPerTaskIsolation(t *testing.T) {
 	a := model.NewReadLedger()
 	b := model.NewReadLedger()
-	a.RecordOutput("only in A")
-	b.RecordOutput("only in B")
-	if !a.Covers("only in A") || a.Covers("only in B") {
+	a.RecordGrepLines("ev-1", "2:only in A")
+	if a.Covers("ev-1", 2, 2) == false || b.Covers("ev-1", 2, 2) {
 		t.Fatal("ledgers must be isolated per task")
 	}
-	if !b.Covers("only in B") || b.Covers("only in A") {
-		t.Fatal("ledgers must be isolated per task")
+}
+
+func TestReadLedgerRejectsEmptyRange(t *testing.T) {
+	l := model.NewReadLedger()
+	if l.Covers("ev-1", 0, 0) || l.Covers("ev-1", 5, 2) {
+		t.Fatal("empty/invalid range must be rejected")
+	}
+	if l.Covers("unknown-id", 1, 1) {
+		t.Fatal("unknown evidence id must be rejected")
 	}
 }

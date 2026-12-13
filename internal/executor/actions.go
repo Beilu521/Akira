@@ -22,6 +22,8 @@ type EvidenceResolver interface {
 	ResolveID(evidenceID string) (string, error)
 	// RelPath 返回快照内相对路径(正斜杠) —— 容器内 /evidence/<rel> 映射依据。
 	RelPath(evidenceID string) (string, error)
+	// LineCount 返回该证据的总行数(F02:tail_lines 无行号输出,按尾部区间记账)。
+	LineCount(evidenceID string) (int64, error)
 }
 
 type EvidenceActionsTool struct {
@@ -141,10 +143,17 @@ func (t *EvidenceActionsTool) Execute(ctx context.Context, args string) (string,
 		return "", fmt.Errorf("evidence action failed: %v", err)
 	}
 	shown := Truncate(out, t.maxOut)
-	// A02:账本记录"截断后的原文行"(与快照 excerpt 同口径),供程序化引用校验。
-	// B05:送模型前对正文脱敏(邮箱/IP/凭据),原始字节仍受控保存于快照,不进模型上下文。
-	if req.Action == ActionSearchLines || req.Action == ActionTailLines {
-		t.ledger.RecordOutput(shown)
+	// A02/F02:账本按 evidence_id + 行号记账。
+	// search_lines 从输出解析 `N:`/`path:N:` 行号(截断标记行无行号,自动跳过);
+	// tail_lines 输出无行号,按"文件最后 n 行"区间记账(总行数来自清单)。
+	switch req.Action {
+	case ActionSearchLines:
+		t.ledger.RecordGrepLines(req.EvidenceID, shown)
+		return model.RedactText(shown), nil
+	case ActionTailLines:
+		if total, err := t.resolver.LineCount(req.EvidenceID); err == nil {
+			t.ledger.RecordTailRange(req.EvidenceID, total, int64(req.MaxLines))
+		}
 		return model.RedactText(shown), nil
 	}
 	return shown, nil

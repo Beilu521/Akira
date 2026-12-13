@@ -84,7 +84,7 @@ func ValidateReportForSetWithLedger(draft diagnosis.ReportDraft, set *evidence.S
 		return v2, append(issues, "证据可见性账本缺失")
 	}
 	for i, ref := range v2.Evidence {
-		if !ledger.Covers(ref.Excerpt) {
+		if !ledger.Covers(ref.ID, ref.StartLine, ref.EndLine) {
 			issues = append(issues, fmt.Sprintf("evidence[%d] 引用了模型未读取的行: %s:%d-%d", i, ref.ID, ref.StartLine, ref.EndLine))
 		}
 	}
