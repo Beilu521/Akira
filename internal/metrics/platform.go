@@ -66,4 +66,12 @@ var (
 		Name: "akira_platform_container_cleanup_total",
 		Help: "容器清理结果计数",
 	}, []string{"result"})
+
+	// StorageWriteDuration 存储关键写事务耗时(按操作名,迭代 B):
+	// D04 触发条件 1(写延迟 P95 > 100ms)的自动监测基础;标签为有限操作名。
+	StorageWriteDuration = promauto.NewHistogramVec(prometheus.HistogramOpts{
+		Name:    "akira_storage_write_seconds",
+		Help:    "SQLite 关键写事务耗时(提交完成口径)",
+		Buckets: []float64{0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 1},
+	}, []string{"op"})
 )

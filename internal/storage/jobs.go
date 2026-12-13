@@ -91,6 +91,8 @@ func (s *SQLiteStore) MergeIncident(fingerprint string, count int64, window time
 // submitIncident 事件 + 任务(含 snapshot_id)在同一事务;窗口内归并语义仅旧入口保留。
 func (s *SQLiteStore) submitIncident(inc *model.Incident, jobID, snapshotID string,
 	window time.Duration, now time.Time) (bool, error) {
+	start := time.Now()
+	defer observeWrite("submit_incident", start)
 	nowMS := model.UnixMS(now)
 	windowMS := window.Milliseconds()
 	tx, err := s.db.Begin()
@@ -142,6 +144,8 @@ func (s *SQLiteStore) submitIncident(inc *model.Incident, jobID, snapshotID stri
 // ClaimJob 条件领取一个到期任务:候选 SELECT 定位 + 条件 UPDATE(带 state 守卫)+
 // 受影响行数判断;竞态丢失时短暂重试,无到期任务返回 ErrNoJob。
 func (s *SQLiteStore) ClaimJob(owner string, now time.Time, lease time.Duration) (*model.Job, error) {
+	start := time.Now()
+	defer observeWrite("claim_job", start)
 	nowMS := model.UnixMS(now)
 	for attempt := 0; attempt < 3; attempt++ {
 		var jobID string
@@ -326,6 +330,8 @@ func (s *SQLiteStore) LatestReportByIncident(incidentID string) (string, error) 
 // CompleteJob 成功写回:校验 owner/attempt/state 后写 report + attempt 记录,
 // 任务 succeeded、事件 succeeded,同一事务提交。不匹配返回 ErrStaleResult,拒绝写入。
 func (s *SQLiteStore) CompleteJob(jobID, owner string, attempt, schemaVersion int64, payload string) error {
+	start := time.Now()
+	defer observeWrite("complete_job", start)
 	tx, err := s.db.Begin()
 	if err != nil {
 		return fmt.Errorf("完成任务开事务失败: %w", err)
@@ -372,6 +378,8 @@ func (s *SQLiteStore) CompleteJob(jobID, owner string, attempt, schemaVersion in
 // 否则 failed 终态,事件同步 failed。校验 owner/attempt,迟到结果拒绝。
 func (s *SQLiteStore) FailJob(jobID, owner string, attempt int64, errCode string, retryable bool,
 	backoff time.Duration, maxAttempts int64, now time.Time) error {
+	start := time.Now()
+	defer observeWrite("fail_job", start)
 	tx, err := s.db.Begin()
 	if err != nil {
 		return fmt.Errorf("失败写回开事务失败: %w", err)
@@ -422,6 +430,8 @@ func (s *SQLiteStore) FailJob(jobID, owner string, attempt int64, errCode string
 // NeedsReviewJob 伪造/校验失败路径:报告保留受限副本 + validation 标记,
 // 任务与事件进入 needs_review 终态,等待人工复核(手册 §8.5)。
 func (s *SQLiteStore) NeedsReviewJob(jobID, owner string, attempt int64, payload, validation string) error {
+	start := time.Now()
+	defer observeWrite("needs_review", start)
 	tx, err := s.db.Begin()
 	if err != nil {
 		return fmt.Errorf("needs_review 开事务失败: %w", err)
@@ -520,6 +530,8 @@ func (s *SQLiteStore) CancelOwnerJobs(owner string) (int64, error) {
 // newSnapshotID 为空 = 同快照重试(保留原证据版本);非空 = 重新采证(调用方已发布新快照)。
 // 条件 UPDATE 保证并发重复点击只有一个生效;事件状态同步回 queued。
 func (s *SQLiteStore) RetryJob(jobID, newSnapshotID string, now time.Time) error {
+	start := time.Now()
+	defer observeWrite("retry_job", start)
 	tx, err := s.db.Begin()
 	if err != nil {
 		return fmt.Errorf("重试开事务失败: %w", err)
