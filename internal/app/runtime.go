@@ -453,6 +453,8 @@ func (r *Runtime) Run(ctx context.Context) error {
 
 // submitLine 单行 → 规则检测 → 事件提交;数据库不可写时记录可观测状态(不静默)。
 func (r *Runtime) submitLine(path, line string) {
+	// D01:JSON 结构化日志行先归一化再检测;纯文本原样通过。
+	line = NormalizeSourceLine(line)
 	matches := r.detector.Match(line)
 	if len(matches) == 0 {
 		return
