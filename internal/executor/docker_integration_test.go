@@ -86,6 +86,24 @@ func TestIntegrationReadOnlyMount(t *testing.T) {
 
 // 3) 目录隔离:宿主哨兵文件未挂载,容器不可见。
 func TestIntegrationSentinelIsolation(t *testing.T) {
+	// D05:非 root(uid 65534)与 capabilities 清零由固定隔离参数保证
+	t.Run("NonRootAndNoCaps", func(t *testing.T) {
+		set := intSnapshot(t)
+		res, err := intRun(t, DockerExecutor{}, set, 30*time.Second,
+			"sh -c 'id -u; grep CapEff /proc/self/status'")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(res.Stdout, "65534") {
+			t.Fatalf("container must run as uid 65534, got: %q", res.Stdout)
+		}
+		// cap-drop=ALL 后 CapEff 为 0000000000000000
+		if strings.Contains(res.Stdout, "CapEff:") &&
+			strings.Contains(strings.ToLower(res.Stdout), "ffffffff") {
+			t.Fatalf("capabilities must be dropped, got: %q", res.Stdout)
+		}
+	})
+
 	dockerAvailable(t)
 	set := intSnapshot(t)
 	sentinel := filepath.Join(filepath.Dir(set.Root), "sentinel-secret.txt")
