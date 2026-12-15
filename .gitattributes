@@ -1,0 +1,9 @@
+# gofmt requires LF; Windows runners check out with autocrlf=true without this
+*.go text eol=lf
+*.md text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.json text eol=lf
+*.sql text eol=lf
+*.mod text eol=lf
+*.sum text eol=lf

@@ -270,16 +270,19 @@ func (s *server) handleStats(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	buckets := make(map[time.Time]int)
+	// 分桶 key 用绝对小时数(Unix 秒/3600),不用 time.Time 直接当 map key:
+	// time.Time 的 == 比较 Location 指针,UTC 部署下 Parse("...Z") 得到 UTC 区、
+	// 查询 key 是 Local 区,同一时刻会被判成不同桶,导致时间线全空。
+	buckets := make(map[int64]int)
 	for _, a := range alerts {
 		if a.Time.Before(start) {
 			continue
 		}
-		buckets[a.Time.Truncate(time.Hour)]++
+		buckets[a.Time.Unix()/3600]++
 	}
 	for i := 0; i < hours; i++ {
 		h := start.Add(time.Duration(i) * time.Hour)
-		resp.AlertsByHour = append(resp.AlertsByHour, hourCount{Hour: h.Format("01-02 15时"), Count: buckets[h]})
+		resp.AlertsByHour = append(resp.AlertsByHour, hourCount{Hour: h.Format("01-02 15时"), Count: buckets[h.Unix()/3600]})
 	}
 
 	// 拦截率:成本叙事的核心数字(规则层拦下、没碰 LLM 的行占比)
