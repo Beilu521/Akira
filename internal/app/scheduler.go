@@ -41,6 +41,9 @@ type SchedulerConfig struct {
 	// A09 迭代:单次尝试预算(diagnosis.max_llm_calls/max_tool_calls);0 = 默认
 	MaxLLMCalls  int64
 	MaxToolCalls int64
+	// 进程内令牌桶限流(诊断外部调用速率);0 = 不限流
+	RatePerSec int
+	RateBurst  int
 }
 
 // Scheduler 依赖注入的调度器。
@@ -69,6 +72,8 @@ type Scheduler struct {
 	stepTimeout time.Duration
 	// A09 迭代:单次尝试预算(配置 diagnosis.max_llm_calls/max_tool_calls;0 = 默认 8/16)
 	maxLLMCalls, maxToolCalls int64
+	// 进程内令牌桶限流(诊断外部调用速率);0 = 不限流
+	ratePerSec, rateBurst int
 }
 
 // NewScheduler 构造调度器;owner 标识本实例(租约与取消都按 owner 隔离)。
@@ -118,6 +123,8 @@ func NewScheduler(store *storage.SQLiteStore, eng *diagnosis.Engine, cfg Schedul
 	if cfg.MaxToolCalls > 0 {
 		s.maxToolCalls = cfg.MaxToolCalls
 	}
+	s.ratePerSec, s.rateBurst = cfg.RatePerSec, cfg.RateBurst
+	s.ratePerSec, s.rateBurst = cfg.RatePerSec, cfg.RateBurst
 	return s
 }
 
@@ -227,6 +234,8 @@ func (s *Scheduler) worker(ctx context.Context, sweepC <-chan struct{}) {
 
 // execute 事务外执行诊断,结果经 owner/attempt 校验写回。
 func (s *Scheduler) execute(ctx context.Context, job *model.Job) {
+	// 限流器跨任务共享:scheduler 单实例,所有 worker 的引擎引用同一令牌桶
+	sharedLimiter := diagnosis.NewCallLimiter(s.ratePerSec, s.rateBurst)
 	jobCtx, cancel := context.WithTimeout(ctx, s.cfg.Timeout)
 	defer cancel()
 
@@ -269,6 +278,8 @@ func (s *Scheduler) execute(ctx context.Context, job *model.Job) {
 	}
 	// A09 迭代:把配置的调用预算注入任务引擎(所有模式共用)
 	jobEng.Budget = diagnosis.Budget{MaxLLMCalls: s.maxLLMCalls, MaxToolCalls: s.maxToolCalls}
+	// 限流:各 worker 的引擎共享 scheduler 级令牌桶(nil = 不限流)
+	jobEng.Limiter = sharedLimiter
 	dAlert := diagnosis.Alert{
 		ID:       inc.ID,
 		Severity: inc.Severity,

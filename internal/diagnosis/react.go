@@ -26,6 +26,9 @@ func (e *Engine) runReact(ctx context.Context, alert Alert) (Result, *Metrics, e
 		if err := e.checkBudget(m); err != nil {
 			return Result{}, m, err // A09:react 循环同样受统一预算约束
 		}
+		if err := e.Throttle(ctx); err != nil {
+			return Result{}, m, err // 限流:LLM 调用前消耗令牌,超时放弃
+		}
 		m.LLMCalls.Add(1)
 		reply, err := e.LLM.Chat(ctx, msgs, e.Toolbox.Defs())
 		if err != nil {
@@ -95,6 +98,9 @@ func toolReplyMsg(reply llm.LLMReply, step int, content string) llm.Message {
 // execTool 对可重试错误做指数退避;其余错误原样上抛。
 func (e *Engine) execTool(ctx context.Context, t Tool, args string) (string, error) {
 	for attempt := 0; ; attempt++ {
+		if err := e.Throttle(ctx); err != nil {
+			return "", err // 限流:每次工具执行(含重试)都消耗令牌
+		}
 		out, err := t.Execute(ctx, args)
 		if err == nil {
 			return out, nil

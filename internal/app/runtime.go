@@ -237,6 +237,8 @@ func StartRuntime(cfg *Config, creds Credentials, opts ...RuntimeOption) (*Runti
 		StepTimeout:     time.Duration(cfg.Executor.CommandTimeoutSeconds) * time.Second,
 		MaxLLMCalls:     int64(cfg.DiagMaxLLMCalls()),
 		MaxToolCalls:    int64(cfg.DiagMaxToolCalls()),
+		RatePerSec:      cfg.DiagRateLimitPerSec(),
+		RateBurst:       cfg.DiagRateLimitBurst(),
 	})
 
 	// 孤立快照回收(任务2):未被任何任务引用且超过保留期的快照目录

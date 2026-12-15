@@ -74,7 +74,8 @@ type Engine struct {
 	// ResolveEvidence 解析步骤目标名 → 本任务 evidence_id;nil = 无任务级证据上下文。
 	ResolveEvidence func(target string) (string, error)
 	// Budget 单次诊断调用预算(任务9):所有模式共用,重规划不能绕过。
-	Budget Budget
+	Budget  Budget
+	Limiter *CallLimiter // 进程内令牌桶限流(可选,perSec<=0 不限)
 	// ReadLedger 本任务"实际读过的证据行"账本(A02):报告引用必须落在其中。
 	// 由 BuildJobEngine 在任务级工具箱创建时注入;nil 表示无账本(独立引擎)。
 	ReadLedger *model.ReadLedger
@@ -84,6 +85,12 @@ func (e *Engine) logf(format string, args ...any) {
 	if e.Logf != nil {
 		e.Logf(format, args...)
 	}
+}
+
+// throttle 在每次外部调用(LLM Chat / 工具执行 / 重试)前消耗一个限流令牌。
+// 未配置限流(nil)时无操作;等待超过任务截止时间由 ctx 放弃。
+func (e *Engine) Throttle(ctx context.Context) error {
+	return e.Limiter.Wait(ctx)
 }
 
 // checkBudget 在每次外部调用(LLM 或工具)前统一检查单次尝试预算(A09)。

@@ -202,6 +202,9 @@ func (e *Engine) executePlan(ctx context.Context, p plan, m *Metrics) ([]planSte
 			args, err = json.Marshal(req)
 			if err == nil {
 				var res string
+				if err := e.Throttle(ctx); err != nil {
+					return nil, err // 限流:工具执行前消耗令牌
+				}
 				res, err = tool.Execute(ctx, string(args))
 				psr.output = res
 			}

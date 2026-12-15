@@ -43,6 +43,9 @@ type Config struct {
 		// A09 迭代:单次尝试的调用预算(所有模式共用);缺省 8/16
 		MaxLLMCalls  *int `yaml:"max_llm_calls"`
 		MaxToolCalls *int `yaml:"max_tool_calls"`
+		// 进程内令牌桶限流(每次 LLM/工具调用前消耗一个令牌);0 = 不限流(默认)
+		RateLimitPerSec *int `yaml:"rate_limit_per_sec"`
+		RateLimitBurst  *int `yaml:"rate_limit_burst"`
 	} `yaml:"diagnosis"`
 	LLM struct {
 		Provider  string `yaml:"provider"` // mock | real
@@ -220,6 +223,21 @@ func (c *Config) DiagMaxToolCalls() int {
 	return int(diagnosis.DefaultBudget.MaxToolCalls)
 }
 
+// DiagRateLimitPerSec 诊断调用限速(令牌/秒);0 = 不限流。
+func (c *Config) DiagRateLimitPerSec() int {
+	if c.Diagnosis.RateLimitPerSec != nil {
+		return *c.Diagnosis.RateLimitPerSec
+	}
+	return 0
+}
+
+func (c *Config) DiagRateLimitBurst() int {
+	if c.Diagnosis.RateLimitBurst != nil {
+		return *c.Diagnosis.RateLimitBurst
+	}
+	return 0
+}
+
 func validateConfig(cfg *Config) error {
 	switch strings.ToLower(cfg.Mode) {
 	case "lite", "full":
@@ -271,6 +289,12 @@ func validateConfig(cfg *Config) error {
 	}
 	if cfg.Diagnosis.MaxToolCalls != nil && *cfg.Diagnosis.MaxToolCalls <= 0 {
 		return fmt.Errorf("diagnosis.max_tool_calls 必须 >= 1, got %d", *cfg.Diagnosis.MaxToolCalls)
+	}
+	if cfg.Diagnosis.RateLimitPerSec != nil && *cfg.Diagnosis.RateLimitPerSec < 0 {
+		return fmt.Errorf("diagnosis.rate_limit_per_sec 不能为负, got %d", *cfg.Diagnosis.RateLimitPerSec)
+	}
+	if cfg.Diagnosis.RateLimitBurst != nil && *cfg.Diagnosis.RateLimitBurst < 0 {
+		return fmt.Errorf("diagnosis.rate_limit_burst 不能为负, got %d", *cfg.Diagnosis.RateLimitBurst)
 	}
 	switch cfg.LLM.Provider {
 	case "mock", "real":

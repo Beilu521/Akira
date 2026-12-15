@@ -83,6 +83,9 @@ func (e *Engine) executeChecklist(ctx context.Context, rb *runbook.Runbook, m *M
 			wr.Steps = append(wr.Steps, sr)
 			continue
 		}
+		if err := e.Throttle(ctx); err != nil {
+			return nil, err // 限流:工具执行前消耗令牌
+		}
 		out, err := tool.Execute(ctx, string(args))
 		if err != nil {
 			sr.Err = err.Error()
