@@ -44,6 +44,8 @@ type SchedulerConfig struct {
 	// 进程内令牌桶限流(诊断外部调用速率);0 = 不限流
 	RatePerSec int
 	RateBurst  int
+	// 告警/诊断解耦:事件持久化成功立即发"已检测"通知(默认 false)
+	AlertOnDetect bool
 }
 
 // Scheduler 依赖注入的调度器。
@@ -74,6 +76,7 @@ type Scheduler struct {
 	maxLLMCalls, maxToolCalls int64
 	// 进程内令牌桶限流(诊断外部调用速率);0 = 不限流
 	ratePerSec, rateBurst int
+	alertOnDetect         bool
 }
 
 // NewScheduler 构造调度器;owner 标识本实例(租约与取消都按 owner 隔离)。
@@ -124,6 +127,7 @@ func NewScheduler(store *storage.SQLiteStore, eng *diagnosis.Engine, cfg Schedul
 		s.maxToolCalls = cfg.MaxToolCalls
 	}
 	s.ratePerSec, s.rateBurst = cfg.RatePerSec, cfg.RateBurst
+	s.alertOnDetect = cfg.AlertOnDetect
 	s.ratePerSec, s.rateBurst = cfg.RatePerSec, cfg.RateBurst
 	return s
 }
@@ -182,6 +186,11 @@ func (s *Scheduler) Run(ctx context.Context) error {
 			case <-sweep.C:
 				if _, err := s.store.RecoverExpiredLeases(time.Now()); err != nil {
 					s.log("[scheduler] 租约恢复失败: %v", err)
+				}
+				// 积压可观测:排队深度与最老任务等待时长(sweep 周期刷新)
+				if depth, oldest, err := s.store.QueueStats(time.Now()); err == nil {
+					metrics.PlatformQueueDepth.Set(float64(depth))
+					metrics.PlatformOldestJobWaitSeconds.Set(oldest)
 				}
 				select {
 				case sweepC <- struct{}{}:

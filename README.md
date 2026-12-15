@@ -76,7 +76,7 @@ llm:                  # OpenAI 兼容;mock 模式忽略
   base_url: "https://api.openai.com/v1"
   api_key: "sk-xxx"
   model: "gpt-4o-mini"
-notifications: { enabled: false, webhook_url: "" }
+notifications: { enabled: false, webhook_url: "", alert_on_detect: false }  # alert_on_detect: 事件入库即发"已检测"通知,不等 AI 诊断完成
 ```
 
 Lite 模式有真实凭据也保持零外呼；Full 模式缺依赖会明确报错而不是静默降级。完整字段见 [docs/使用说明.md](docs/使用说明.md)。

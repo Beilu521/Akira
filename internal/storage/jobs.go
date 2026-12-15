@@ -143,15 +143,33 @@ func (s *SQLiteStore) submitIncident(inc *model.Incident, jobID, snapshotID stri
 
 // ClaimJob 条件领取一个到期任务:候选 SELECT 定位 + 条件 UPDATE(带 state 守卫)+
 // 受影响行数判断;竞态丢失时短暂重试,无到期任务返回 ErrNoJob。
+// QueueStats 返回排队深度与最老待领任务的等待秒数(积压可观测,sweep 周期打点)。
+// 指标含义:depth 持续偏高 = 处理不过来;oldestWait 持续增长 = 新任务在排队,
+// 两者与通知投递延迟(histogram)共同回答"告警多久能到值班手里"。
+func (s *SQLiteStore) QueueStats(now time.Time) (depth int, oldestWaitSec float64, err error) {
+	var oldestCreatedMS int64
+	if err = s.db.QueryRow(`SELECT COUNT(*), COALESCE(MIN(created_ms), 0) FROM diagnosis_jobs
+		WHERE state IN (?, ?)`, model.JobQueued, model.JobRetryWait).Scan(&depth, &oldestCreatedMS); err != nil {
+		return 0, 0, fmt.Errorf("查队列统计失败: %w", err)
+	}
+	if oldestCreatedMS > 0 && oldestCreatedMS < model.UnixMS(now) {
+		oldestWaitSec = float64(model.UnixMS(now)-oldestCreatedMS) / 1000
+	}
+	return depth, oldestWaitSec, nil
+}
+
 func (s *SQLiteStore) ClaimJob(owner string, now time.Time, lease time.Duration) (*model.Job, error) {
 	start := time.Now()
 	defer observeWrite("claim_job", start)
 	nowMS := model.UnixMS(now)
 	for attempt := 0; attempt < 3; attempt++ {
 		var jobID string
-		err := s.db.QueryRow(`SELECT id FROM diagnosis_jobs
-			WHERE state IN (?, ?) AND next_run_at_ms <= ?
-			ORDER BY next_run_at_ms, id LIMIT 1`,
+		// 严重程度优先:同样可领时 P0 > P1 > P2 > P3,严重故障不排在普通任务后面排队
+		err := s.db.QueryRow(`SELECT j.id FROM diagnosis_jobs j
+			JOIN incidents i ON i.id = j.incident_id
+			WHERE j.state IN (?, ?) AND j.next_run_at_ms <= ?
+			ORDER BY CASE i.severity WHEN 'P0' THEN 0 WHEN 'P1' THEN 1 WHEN 'P2' THEN 2 ELSE 3 END,
+			         j.next_run_at_ms, j.id LIMIT 1`,
 			model.JobQueued, model.JobRetryWait, nowMS).Scan(&jobID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNoJob

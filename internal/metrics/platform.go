@@ -67,6 +67,23 @@ var (
 		Help: "容器清理结果计数",
 	}, []string{"result"})
 
+	// PlatformQueueDepth 当前排队中的诊断任务数(sweep 周期打点)
+	PlatformQueueDepth = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: "akira_platform_queue_depth",
+		Help: "当前排队/待重试的诊断任务数",
+	})
+	// PlatformOldestJobWaitSeconds 最老待处理任务的等待时长(sweep 周期打点)
+	PlatformOldestJobWaitSeconds = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: "akira_platform_oldest_job_wait_seconds",
+		Help: "最早未领取任务已等待的秒数;持续增长 = 诊断积压",
+	})
+	// PlatformNotifyDeliverySeconds 通知投递延迟(通知创建→成功发出;histogram,分位数用 PromQL 算)
+	PlatformNotifyDeliverySeconds = promauto.NewHistogram(prometheus.HistogramOpts{
+		Name:    "akira_platform_notify_delivery_seconds",
+		Help:    "从通知创建到成功投递的延迟",
+		Buckets: []float64{0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60},
+	})
+	// 处理速率不加新指标:PlatformIncidentsTotal 已是 counter,PromQL rate() 即吞吐
 	// StorageWriteDuration 存储关键写事务耗时(按操作名,迭代 B):
 	// D04 触发条件 1(写延迟 P95 > 100ms)的自动监测基础;标签为有限操作名。
 	StorageWriteDuration = promauto.NewHistogramVec(prometheus.HistogramOpts{

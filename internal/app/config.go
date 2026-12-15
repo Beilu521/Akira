@@ -74,6 +74,9 @@ type Config struct {
 		Enabled        bool   `yaml:"enabled"`
 		WebhookURL     string `yaml:"webhook_url"`
 		TimeoutSeconds int    `yaml:"timeout_seconds"`
+		// 告警/诊断解耦:事件持久化成功立即发"已检测"通知,诊断终态再发报告通知;
+		// AI 积压不拖累值班知悉时效。默认关闭,开启后同一事件会先后收到两条消息。
+		AlertOnDetect bool `yaml:"alert_on_detect"`
 	} `yaml:"notifications"`
 	Rules []model.Rule `yaml:"rules"`
 

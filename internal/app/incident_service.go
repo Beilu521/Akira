@@ -99,6 +99,15 @@ func (s *Scheduler) SubmitAlert(a model.Alert, recent []string) (incidentID stri
 		cleanup() // 提交失败 → 立即回收孤立快照
 		return "", false, err
 	}
+	// 告警/诊断解耦:事件持久化成功即发"已检测"通知(与诊断终态通知用同一事件编号关联),
+	// AI 排队/积压不影响值班人员第一时间知悉。默认关闭(notifications.alert_on_detect)。
+	if s.alertOnDetect {
+		payload := fmt.Sprintf("[告警] 事件 %s (%s): %s —— 已检测到异常,AI 正在排队诊断",
+			inc.ID, inc.Severity, inc.Title)
+		if _, err := s.store.CreateNotification(inc.ID, "detection", "webhook", payload); err != nil {
+			s.log("[incident] 事件 %s 检测通知写入失败: %v", inc.ID, err) // 不影响诊断主链路
+		}
+	}
 	s.Wake()
 	metrics.PlatformIncidentsTotal.WithLabelValues("queued").Inc()
 	return inc.ID, false, nil

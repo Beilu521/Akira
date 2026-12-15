@@ -157,6 +157,9 @@ func (n *Notifier) deliver(ctx context.Context, notice *storage.Notification) {
 		n.log("[notifier] 通知 %d 写回失败: %v", notice.ID, err)
 		return
 	}
+	// 通知时效观测:创建→成功投递的延迟(检测即告警模式下即"发现→知悉"延迟)
+	metrics.PlatformNotifyDeliverySeconds.Observe(
+		time.Since(time.UnixMilli(notice.CreatedMS)).Seconds())
 	n.log("[notifier] 通知 %d 已发送 incident=%s", notice.ID, notice.IncidentID)
 }
 
