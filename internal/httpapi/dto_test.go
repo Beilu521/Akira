@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"akira-reference/internal/app"
-	"akira-reference/internal/storage"
+	"akira/internal/app"
+	"akira/internal/storage"
 )
 
 func TestEmptyCollectionsAreArrays(t *testing.T) {

@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"akira-reference/internal/app"
-	"akira-reference/internal/evidence"
+	"akira/internal/app"
+	"akira/internal/evidence"
 )
 
 func TestCaptureForSourceLargeFileFallsBackToWindow(t *testing.T) {

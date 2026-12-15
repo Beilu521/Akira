@@ -7,8 +7,8 @@ import (
 	"regexp"
 	"strings"
 
-	"akira-reference/internal/llm"
-	"akira-reference/internal/runbook"
+	"akira/internal/llm"
+	"akira/internal/runbook"
 )
 
 // StepResult 记录一个 checklist 步骤的执行结果。

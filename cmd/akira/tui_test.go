@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"akira-reference/internal/model"
+	"akira/internal/model"
 )
 
 type fakeTokens int64

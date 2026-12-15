@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"time"
 
-	"akira-reference/internal/model"
+	"akira/internal/model"
 )
 
 // AuditEntry 是一条写操作审计记录。

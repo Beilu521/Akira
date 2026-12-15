@@ -5,7 +5,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"akira-reference/internal/model"
+	"akira/internal/model"
 )
 
 // Match 命中规则后的结果

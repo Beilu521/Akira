@@ -10,7 +10,7 @@ import (
 	"os"
 	"strings"
 
-	"akira-reference/internal/runbook"
+	"akira/internal/runbook"
 )
 
 // RetrievalCase 是评测集一行(与 testdata/platform/eval_cases.jsonl 同格式)。

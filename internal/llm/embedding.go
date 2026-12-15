@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"akira-reference/internal/metrics"
+	"akira/internal/metrics"
 )
 
 // EmbeddingConfig embedding 客户端配置。

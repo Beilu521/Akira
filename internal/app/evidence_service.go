@@ -14,9 +14,9 @@ import (
 	"strings"
 	"time"
 
-	"akira-reference/internal/evidence"
-	"akira-reference/internal/metrics"
-	"akira-reference/internal/storage"
+	"akira/internal/evidence"
+	"akira/internal/metrics"
+	"akira/internal/storage"
 )
 
 // EvidenceService 持有快照根目录(data/evidence)。

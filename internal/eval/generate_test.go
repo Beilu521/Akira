@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"akira-reference/internal/detector"
-	"akira-reference/internal/model"
+	"akira/internal/detector"
+	"akira/internal/model"
 )
 
 func scaleEngine(t *testing.T) *detector.Engine {

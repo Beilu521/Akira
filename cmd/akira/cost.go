@@ -5,9 +5,9 @@ import (
 	"io"
 	"os"
 
-	"akira-reference/internal/config"
-	"akira-reference/internal/stats"
-	"akira-reference/internal/storage"
+	"akira/internal/config"
+	"akira/internal/stats"
+	"akira/internal/storage"
 
 	"github.com/spf13/cobra"
 )

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"akira-reference/internal/llm"
+	"akira/internal/llm"
 )
 
 // runReact 自由 ReAct 循环:模型自主决定每一步取证(仅暴露 evidence_actions 白名单工具)。

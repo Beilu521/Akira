@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"os"
 
-	"akira-reference/internal/model"
+	"akira/internal/model"
 
 	"gopkg.in/yaml.v3"
 )

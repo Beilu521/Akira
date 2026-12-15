@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"akira-reference/internal/model"
+	"akira/internal/model"
 )
 
 // testAlert 通用测试告警

@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"akira-reference/internal/app"
+	"akira/internal/app"
 )
 
 func writeConfig(t *testing.T, dir, content string) string {

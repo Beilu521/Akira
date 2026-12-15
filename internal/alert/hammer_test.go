@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"akira-reference/internal/model"
+	"akira/internal/model"
 )
 
 // TestDedupConcurrentHammer 并发锤炼冷却器:16 个 goroutine 同时砸同一规则,

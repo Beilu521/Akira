@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"akira-reference/internal/app"
-	"akira-reference/internal/evidence"
+	"akira/internal/app"
+	"akira/internal/evidence"
 )
 
 func makeSnapshot(t *testing.T, root, content string, age time.Duration) string {

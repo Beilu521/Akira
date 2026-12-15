@@ -7,9 +7,9 @@ import (
 	"sync"
 	"time"
 
-	"akira-reference/internal/detector"
-	"akira-reference/internal/knowledge"
-	"akira-reference/internal/model"
+	"akira/internal/detector"
+	"akira/internal/knowledge"
+	"akira/internal/model"
 
 	"github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"

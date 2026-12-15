@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"time"
 
-	"akira-reference/internal/llm"
-	"akira-reference/internal/tools"
+	"akira/internal/llm"
+	"akira/internal/tools"
 )
 
 // ChatClient LLM 客户端接口

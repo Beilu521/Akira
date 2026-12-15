@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"time"
 
-	"akira-reference/internal/app"
-	"akira-reference/internal/model"
-	"akira-reference/internal/tray"
+	"akira/internal/app"
+	"akira/internal/model"
+	"akira/internal/tray"
 
 	"github.com/spf13/cobra"
 )

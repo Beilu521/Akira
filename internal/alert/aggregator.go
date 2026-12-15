@@ -4,7 +4,7 @@ import (
 	"sync"
 	"time"
 
-	"akira-reference/internal/model"
+	"akira/internal/model"
 )
 
 // Aggregator 滑动窗口告警聚合器。

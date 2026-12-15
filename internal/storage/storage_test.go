@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"akira-reference/internal/model"
+	"akira/internal/model"
 )
 
 // TestSQLiteStoreRoundTrip 验证 告警落库 → 回填报告 → 查询 的完整链路

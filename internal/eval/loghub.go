@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"akira-reference/internal/detector"
-	"akira-reference/internal/model"
+	"akira/internal/detector"
+	"akira/internal/model"
 
 	"gopkg.in/yaml.v3"
 )

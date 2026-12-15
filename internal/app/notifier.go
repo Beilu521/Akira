@@ -11,8 +11,8 @@ import (
 	"net/http"
 	"time"
 
-	"akira-reference/internal/metrics"
-	"akira-reference/internal/storage"
+	"akira/internal/metrics"
+	"akira/internal/storage"
 )
 
 // NotifierConfig 通知配置。

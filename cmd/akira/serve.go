@@ -16,12 +16,12 @@ import (
 	"syscall"
 	"time"
 
-	"akira-reference/internal/config"
-	"akira-reference/internal/detector"
-	"akira-reference/internal/metrics"
-	"akira-reference/internal/model"
-	"akira-reference/internal/stats"
-	"akira-reference/internal/storage"
+	"akira/internal/config"
+	"akira/internal/detector"
+	"akira/internal/metrics"
+	"akira/internal/model"
+	"akira/internal/stats"
+	"akira/internal/storage"
 
 	"github.com/spf13/cobra"
 )

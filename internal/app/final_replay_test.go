@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"akira-reference/internal/app"
-	"akira-reference/internal/diagnosis"
-	"akira-reference/internal/evidence"
-	"akira-reference/internal/model"
-	"akira-reference/internal/storage"
+	"akira/internal/app"
+	"akira/internal/diagnosis"
+	"akira/internal/evidence"
+	"akira/internal/model"
+	"akira/internal/storage"
 )
 
 func TestFinalReplaySuccessThenNeedsReviewInSameDataDir(t *testing.T) {

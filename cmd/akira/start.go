@@ -11,8 +11,8 @@ import (
 	"os/signal"
 	"syscall"
 
-	"akira-reference/internal/app"
-	"akira-reference/internal/httpapi"
+	"akira/internal/app"
+	"akira/internal/httpapi"
 
 	"github.com/spf13/cobra"
 )

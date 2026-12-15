@@ -4,7 +4,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"akira-reference/internal/model"
+	"akira/internal/model"
 )
 
 // TestKnowledgeRoundTrip 验证知识库存取链路:落库 → 列表(新的在前) → 复用计数 → 总数

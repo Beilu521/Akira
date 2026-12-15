@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"akira-reference/internal/detector"
-	"akira-reference/internal/model"
+	"akira/internal/detector"
+	"akira/internal/model"
 )
 
 // TestReadLogContext 验证 read_log_context 的三桶逻辑:

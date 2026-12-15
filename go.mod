@@ -1,4 +1,4 @@
-module akira-reference
+module akira
 
 go 1.26.5
 

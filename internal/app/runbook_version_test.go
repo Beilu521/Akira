@@ -6,11 +6,11 @@ import (
 	"context"
 	"testing"
 
-	"akira-reference/internal/app"
-	"akira-reference/internal/diagnosis"
-	"akira-reference/internal/evidence"
-	"akira-reference/internal/executor"
-	"akira-reference/internal/model"
+	"akira/internal/app"
+	"akira/internal/diagnosis"
+	"akira/internal/evidence"
+	"akira/internal/executor"
+	"akira/internal/model"
 )
 
 func TestC03ReportCarriesRunbookVersion(t *testing.T) {

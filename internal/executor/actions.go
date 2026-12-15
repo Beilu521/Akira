@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"time"
 
-	"akira-reference/internal/model"
+	"akira/internal/model"
 )
 
 // EvidenceToolName 是注册进诊断工具箱的工具名。

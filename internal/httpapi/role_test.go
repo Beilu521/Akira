@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"akira-reference/internal/app"
+	"akira/internal/app"
 )
 
 func roleFixture(t *testing.T) (stdlib, ginH http.Handler) {

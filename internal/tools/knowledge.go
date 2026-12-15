@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 
-	"akira-reference/internal/knowledge"
-	"akira-reference/internal/model"
+	"akira/internal/knowledge"
+	"akira/internal/model"
 )
 
 // ===== 知识库工具:Agent 的"技能获取"与"经验检索" =====

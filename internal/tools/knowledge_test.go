@@ -5,8 +5,8 @@ import (
 	"sync"
 	"testing"
 
-	"akira-reference/internal/knowledge"
-	"akira-reference/internal/model"
+	"akira/internal/knowledge"
+	"akira/internal/model"
 )
 
 // kbFakeStore 知识库假存储(实现 knowledge.Store)

@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"akira-reference/internal/detector"
-	"akira-reference/internal/model"
+	"akira/internal/detector"
+	"akira/internal/model"
 )
 
 // TestRunMetrics 验证:混淆矩阵计数和 P/R/F1 计算正确(含误报、漏报、正确放行三类样本)

@@ -21,8 +21,8 @@ import (
 	"sync"
 	"unicode"
 
-	"akira-reference/internal/metrics"
-	"akira-reference/internal/model"
+	"akira/internal/metrics"
+	"akira/internal/model"
 )
 
 // Store 知识库接口(storage.SQLiteStore 实现它;调用方只依赖抽象)

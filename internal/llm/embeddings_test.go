@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"akira-reference/internal/config"
+	"akira/internal/config"
 )
 
 func embedTestClient(t *testing.T, handler http.HandlerFunc) *EmbedClient {

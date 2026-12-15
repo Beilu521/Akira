@@ -16,19 +16,19 @@ import (
 	"syscall"
 	"time"
 
-	"akira-reference/internal/agent"
-	"akira-reference/internal/alert"
-	"akira-reference/internal/config"
-	"akira-reference/internal/detector"
-	"akira-reference/internal/eval"
-	"akira-reference/internal/knowledge"
-	"akira-reference/internal/llm"
-	"akira-reference/internal/metrics"
-	"akira-reference/internal/model"
-	"akira-reference/internal/stats"
-	"akira-reference/internal/storage"
-	"akira-reference/internal/tools"
-	"akira-reference/internal/watcher"
+	"akira/internal/agent"
+	"akira/internal/alert"
+	"akira/internal/config"
+	"akira/internal/detector"
+	"akira/internal/eval"
+	"akira/internal/knowledge"
+	"akira/internal/llm"
+	"akira/internal/metrics"
+	"akira/internal/model"
+	"akira/internal/stats"
+	"akira/internal/storage"
+	"akira/internal/tools"
+	"akira/internal/watcher"
 
 	"github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -1147,7 +1147,7 @@ func versionCmd() *cobra.Command {
 			if len(rev) > 8 {
 				rev = rev[:8]
 			}
-			fmt.Printf("akira-reference %s (go %s, vcs %s)\n", version, runtime.Version(), rev)
+			fmt.Printf("akira %s (go %s, vcs %s)\n", version, runtime.Version(), rev)
 		},
 	}
 }

@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"akira-reference/internal/config"
+	"akira/internal/config"
 )
 
 // newTestClient 用 httptest 起一个假的 OpenAI 兼容服务,构造指向它的 Client。

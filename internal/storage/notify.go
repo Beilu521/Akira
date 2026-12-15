@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"time"
 
-	"akira-reference/internal/model"
+	"akira/internal/model"
 )
 
 // Notification 是一条待发/已发通知记录。

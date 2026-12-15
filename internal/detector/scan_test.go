@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"akira-reference/internal/model"
+	"akira/internal/model"
 )
 
 // buildScanFile 造一个带已知异常的大日志:第 i 行(i 从 1 起)在 i%997==0 时是 OOM 异常行,

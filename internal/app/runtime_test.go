@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"akira-reference/internal/app"
-	"akira-reference/internal/model"
-	"akira-reference/internal/storage"
+	"akira/internal/app"
+	"akira/internal/model"
+	"akira/internal/storage"
 )
 
 const demoLog = `2026-12-08 09:14:01 ERROR [disk] write /data/cache/seg-77.bin: no space left on device

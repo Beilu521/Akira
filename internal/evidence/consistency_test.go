@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"akira-reference/internal/model"
+	"akira/internal/model"
 )
 
 // 计划给定的空行回归用例:中间空行计入行号,末尾换行不虚构行。

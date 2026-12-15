@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"akira-reference/internal/app"
-	"akira-reference/internal/diagnosis"
-	"akira-reference/internal/llm"
-	"akira-reference/internal/model"
-	"akira-reference/internal/storage"
+	"akira/internal/app"
+	"akira/internal/diagnosis"
+	"akira/internal/llm"
+	"akira/internal/model"
+	"akira/internal/storage"
 )
 
 // forgedDraftLLM 输出携带伪造证据 ID 的草稿协议报告。

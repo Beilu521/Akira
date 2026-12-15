@@ -24,8 +24,8 @@ import (
 	"sort"
 	"strings"
 
-	"akira-reference/internal/metrics"
-	"akira-reference/internal/model"
+	"akira/internal/metrics"
+	"akira/internal/model"
 )
 
 // MaxSnapshotBytes 单证据文件快照上限;超出拒绝采集(证据必须完整可验证)。

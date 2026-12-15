@@ -8,9 +8,9 @@ import (
 	"sync"
 	"testing"
 
-	"akira-reference/internal/app"
-	"akira-reference/internal/diagnosis"
-	"akira-reference/internal/evidence"
+	"akira/internal/app"
+	"akira/internal/diagnosis"
+	"akira/internal/evidence"
 )
 
 func gateSet(t *testing.T, content string) *evidence.Set {

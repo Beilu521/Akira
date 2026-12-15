@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"akira-reference/internal/model"
+	"akira/internal/model"
 )
 
 func TestC03DefaultsPassValidation(t *testing.T) {

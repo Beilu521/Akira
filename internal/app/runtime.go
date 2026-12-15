@@ -15,14 +15,14 @@ import (
 	"sync"
 	"time"
 
-	"akira-reference/internal/detector"
-	"akira-reference/internal/diagnosis"
-	"akira-reference/internal/executor"
-	"akira-reference/internal/metrics"
-	"akira-reference/internal/model"
-	"akira-reference/internal/runbook"
-	"akira-reference/internal/storage"
-	"akira-reference/internal/watcher"
+	"akira/internal/detector"
+	"akira/internal/diagnosis"
+	"akira/internal/executor"
+	"akira/internal/metrics"
+	"akira/internal/model"
+	"akira/internal/runbook"
+	"akira/internal/storage"
+	"akira/internal/watcher"
 )
 
 // RuntimeOption 定制运行时装配(任务10:HTTP 传输层由 cmd 注入,app 不依赖具体框架)。

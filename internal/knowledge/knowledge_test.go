@@ -6,7 +6,7 @@ import (
 	"sync"
 	"testing"
 
-	"akira-reference/internal/model"
+	"akira/internal/model"
 )
 
 // fakeStore 内存知识库:让排序/去重/检索的测试不依赖 SQLite

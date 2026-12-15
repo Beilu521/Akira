@@ -11,8 +11,8 @@ import (
 	"strconv"
 	"strings"
 
-	"akira-reference/internal/diagnosis"
-	"akira-reference/internal/model"
+	"akira/internal/diagnosis"
+	"akira/internal/model"
 
 	"gopkg.in/yaml.v3"
 )

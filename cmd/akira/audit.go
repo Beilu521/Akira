@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"akira-reference/internal/storage"
+	"akira/internal/storage"
 
 	"github.com/spf13/cobra"
 )

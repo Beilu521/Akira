@@ -9,10 +9,10 @@ import (
 	"strings"
 	"time"
 
-	"akira-reference/internal/diagnosis"
-	"akira-reference/internal/evidence"
-	"akira-reference/internal/executor"
-	"akira-reference/internal/model"
+	"akira/internal/diagnosis"
+	"akira/internal/evidence"
+	"akira/internal/executor"
+	"akira/internal/model"
 )
 
 // BuildJobEngine 从基础引擎派生任务级引擎:

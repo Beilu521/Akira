@@ -7,7 +7,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"akira-reference/internal/config"
+	"akira/internal/config"
 )
 
 // writeSSE 测试辅助:按 SSE 协议写出一串 data 行并立即 flush(模拟流式回包)

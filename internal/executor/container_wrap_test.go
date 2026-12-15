@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"akira-reference/internal/evidence"
-	"akira-reference/internal/executor"
+	"akira/internal/evidence"
+	"akira/internal/executor"
 )
 
 type captureExec struct {

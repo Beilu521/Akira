@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"akira-reference/internal/model"
+	"akira/internal/model"
 )
 
 // mustEngine 测试辅助:建一个带指定规则的引擎

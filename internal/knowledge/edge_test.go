@@ -6,7 +6,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"akira-reference/internal/model"
+	"akira/internal/model"
 )
 
 // TestRankDegenerateInputs 检索出口的退化输入:空查询/空库/零 limit,全部优雅返回空,

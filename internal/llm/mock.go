@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"akira-reference/internal/tools"
+	"akira/internal/tools"
 )
 
 // MockClient 离线假 LLM:不联网、不花钱、完全确定性的"大模型"。

@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"akira-reference/internal/app"
-	"akira-reference/internal/executor"
+	"akira/internal/app"
+	"akira/internal/executor"
 )
 
 type redactExec struct{ out string }

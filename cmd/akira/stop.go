@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"time"
 
-	"akira-reference/internal/app"
+	"akira/internal/app"
 
 	"github.com/spf13/cobra"
 )

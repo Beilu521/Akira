@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"akira-reference/internal/app"
+	"akira/internal/app"
 )
 
 const onePodCrash = `{"items":[{"metadata":{"name":"web-1"},"status":{"phase":"Running",` +

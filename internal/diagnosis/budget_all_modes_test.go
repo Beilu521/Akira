@@ -9,8 +9,8 @@ import (
 	"sync"
 	"testing"
 
-	"akira-reference/internal/llm"
-	"akira-reference/internal/runbook"
+	"akira/internal/llm"
+	"akira/internal/runbook"
 )
 
 // countingLLM 每次调用返回工具请求直到耗尽,用于驱动 react 的多轮外部调用。

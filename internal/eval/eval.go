@@ -10,7 +10,7 @@ import (
 	"os"
 	"sort"
 
-	"akira-reference/internal/detector"
+	"akira/internal/detector"
 
 	"gopkg.in/yaml.v3"
 )

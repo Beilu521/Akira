@@ -20,10 +20,10 @@ import (
 	"os"
 	"testing"
 
-	"akira-reference/internal/config"
-	"akira-reference/internal/knowledge"
-	"akira-reference/internal/llm"
-	"akira-reference/internal/model"
+	"akira/internal/config"
+	"akira/internal/knowledge"
+	"akira/internal/llm"
+	"akira/internal/model"
 )
 
 // evalCards 与 configs/retrieval_eval.example.yaml 的 cards 保持同款内容:

@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"akira-reference/internal/app"
+	"akira/internal/app"
 )
 
 func TestC09WorkspaceWithSpaces(t *testing.T) {
@@ -61,7 +61,7 @@ func TestC09VersionCommandHasOutput(t *testing.T) {
 	if execErr != nil {
 		t.Fatal(execErr)
 	}
-	if !strings.Contains(buf.String(), "akira-reference") {
+	if !strings.Contains(buf.String(), "akira") {
 		t.Fatalf("version output = %q", buf.String())
 	}
 }

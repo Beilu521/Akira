@@ -7,8 +7,8 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"akira-reference/internal/runbook"
-	"akira-reference/internal/storage"
+	"akira/internal/runbook"
+	"akira/internal/storage"
 )
 
 // CandidateToRunbook 把存储里的候选转为 Runbook;steps_json 损坏返回错误。

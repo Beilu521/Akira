@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"akira-reference/internal/model"
-	"akira-reference/internal/storage"
+	"akira/internal/model"
+	"akira/internal/storage"
 	"github.com/prometheus/client_golang/prometheus"
 )
 

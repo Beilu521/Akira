@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"strings"
 
-	"akira-reference/internal/llm"
-	"akira-reference/internal/model"
+	"akira/internal/llm"
+	"akira/internal/model"
 )
 
 const maxPlanSteps = 5

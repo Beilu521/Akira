@@ -15,9 +15,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"akira-reference/internal/config"
-	"akira-reference/internal/metrics"
-	"akira-reference/internal/tools"
+	"akira/internal/config"
+	"akira/internal/metrics"
+	"akira/internal/tools"
 )
 
 // ===== 1. 数据结构:对应 OpenAI 协议 =====

@@ -6,7 +6,7 @@ package model_test
 import (
 	"testing"
 
-	"akira-reference/internal/model"
+	"akira/internal/model"
 )
 
 func TestReadLedgerGrepLineNumbers(t *testing.T) {

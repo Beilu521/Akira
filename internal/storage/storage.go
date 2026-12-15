@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"akira-reference/internal/model"
+	"akira/internal/model"
 
 	_ "modernc.org/sqlite" // 纯 Go 实现的 SQLite 驱动,免 CGO,注册 driver 名 "sqlite"
 )

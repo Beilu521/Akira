@@ -8,7 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"akira-reference/internal/storage"
+	"akira/internal/storage"
 )
 
 // GrantApprovalCLI 为指定事件的第 actionIndex 条建议动作记录审批。

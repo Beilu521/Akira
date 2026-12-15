@@ -4,7 +4,7 @@ import (
 	"sync"
 	"time"
 
-	"akira-reference/internal/model"
+	"akira/internal/model"
 )
 
 // HotEngine 支持运行时热替换规则的引擎。

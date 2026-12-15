@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"akira-reference/internal/model"
+	"akira/internal/model"
 )
 
 func newJobStore(t *testing.T) *SQLiteStore {

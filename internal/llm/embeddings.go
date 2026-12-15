@@ -11,8 +11,8 @@ import (
 	"sort"
 	"time"
 
-	"akira-reference/internal/config"
-	"akira-reference/internal/metrics"
+	"akira/internal/config"
+	"akira/internal/metrics"
 )
 
 // EmbedClient 向量化客户端:调 OpenAI 兼容的 /embeddings 接口,

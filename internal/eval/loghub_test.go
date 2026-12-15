@@ -4,7 +4,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"akira-reference/internal/detector"
+	"akira/internal/detector"
 )
 
 // TestRunLoghubOpenSSH 用提交到仓库的真实数据(LogHub OpenSSH_2k,SSH 爆破攻击记录)做回归:

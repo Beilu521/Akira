@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"akira-reference/internal/knowledge"
-	"akira-reference/internal/model"
+	"akira/internal/knowledge"
+	"akira/internal/model"
 )
 
 // similarFakeStore 假存档:返回固定的历史告警(测相似度排序不需要真 SQLite)

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"akira-reference/internal/model"
+	"akira/internal/model"
 )
 
 // TestSaveSpecialCharacters 验证日志原文的敌意输入安全落库:

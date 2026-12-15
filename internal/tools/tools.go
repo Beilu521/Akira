@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"akira-reference/internal/detector"
-	"akira-reference/internal/knowledge"
-	"akira-reference/internal/model"
+	"akira/internal/detector"
+	"akira/internal/knowledge"
+	"akira/internal/model"
 )
 
 // Tool 工具接口:所有工具实现这个接口,Agent 统一调度

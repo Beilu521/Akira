@@ -11,7 +11,7 @@ import (
 	"net/http"
 	"time"
 
-	"akira-reference/internal/model"
+	"akira/internal/model"
 )
 
 // FeishuNotifier 飞书群自定义机器人通知(支持签名校验)

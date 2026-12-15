@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"time"
 
-	"akira-reference/internal/model"
+	"akira/internal/model"
 )
 
 // Runbook 候选状态。

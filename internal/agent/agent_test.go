@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"akira-reference/internal/llm"
-	"akira-reference/internal/tools"
+	"akira/internal/llm"
+	"akira/internal/tools"
 )
 
 // fakeClient 可编程的假 LLM:按预设序列逐轮返回,并记录每轮收到的 messages 供断言。

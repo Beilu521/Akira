@@ -5,8 +5,8 @@ import (
 	"sort"
 	"strings"
 
-	"akira-reference/internal/knowledge"
-	"akira-reference/internal/model"
+	"akira/internal/knowledge"
+	"akira/internal/model"
 )
 
 // ===== 工具7:query_similar_history 相似历史检索(计划书预留工具清单里的 query_similar_history) =====

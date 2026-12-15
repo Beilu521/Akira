@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"akira-reference/internal/evidence"
+	"akira/internal/evidence"
 )
 
 func bigLogAt(t *testing.T, lines int) (string, int64) {

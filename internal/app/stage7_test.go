@@ -16,9 +16,9 @@ import (
 	"testing"
 	"time"
 
-	"akira-reference/internal/app"
-	"akira-reference/internal/model"
-	"akira-reference/internal/storage"
+	"akira/internal/app"
+	"akira/internal/model"
+	"akira/internal/storage"
 )
 
 // ---------- 通知 ----------

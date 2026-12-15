@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"akira-reference/internal/app"
-	"akira-reference/internal/metrics"
+	"akira/internal/app"
+	"akira/internal/metrics"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 

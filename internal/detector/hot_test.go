@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"akira-reference/internal/model"
+	"akira/internal/model"
 )
 
 // TestHotEngineReload 验证热替换:运行中换规则立即生效,旧规则不再命中

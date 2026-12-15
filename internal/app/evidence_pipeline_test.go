@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"akira-reference/internal/app"
-	"akira-reference/internal/evidence"
-	"akira-reference/internal/model"
-	"akira-reference/internal/storage"
+	"akira/internal/app"
+	"akira/internal/evidence"
+	"akira/internal/model"
+	"akira/internal/storage"
 )
 
 const oomLog = "2026-12-11 08:00:01 ERROR [k8s] pod oom-service-7d9f killed: OOMKilled\n"

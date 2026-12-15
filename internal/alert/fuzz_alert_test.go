@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"akira-reference/internal/model"
+	"akira/internal/model"
 )
 
 // FuzzDedupInvariants 用任意规则 ID 和冷却时长轰炸冷却器:

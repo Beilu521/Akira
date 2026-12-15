@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"akira-reference/internal/alert"
-	"akira-reference/internal/detector"
-	"akira-reference/internal/model"
-	"akira-reference/internal/watcher"
+	"akira/internal/alert"
+	"akira/internal/detector"
+	"akira/internal/model"
+	"akira/internal/watcher"
 )
 
 // TestPipelineMillionLines 百万行全管线集成压测(暴力对账):

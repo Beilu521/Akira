@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"akira-reference/internal/model"
-	"akira-reference/internal/stats"
-	"akira-reference/internal/storage"
+	"akira/internal/model"
+	"akira/internal/stats"
+	"akira/internal/storage"
 )
 
 // TestRunCostAccounting 成本报告的精确对账:灌入已知数据,断言每个关键数字

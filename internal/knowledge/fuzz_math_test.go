@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"akira-reference/internal/model"
+	"akira/internal/model"
 )
 
 // FuzzTokenizeInvariants 任意字符串轰炸分词与签名:

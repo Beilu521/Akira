@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"akira-reference/internal/detector"
-	"akira-reference/internal/model"
+	"akira/internal/detector"
+	"akira/internal/model"
 )
 
 func TestC06CapacityBaseline(t *testing.T) {

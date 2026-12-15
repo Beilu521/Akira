@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"akira-reference/internal/model"
+	"akira/internal/model"
 )
 
 // TestAggregatorMerge 验证核心语义:窗口内同规则多次命中 → 合并成一条,计数正确,首末日志正确

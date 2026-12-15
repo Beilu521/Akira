@@ -7,8 +7,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"akira-reference/internal/model"
-	"akira-reference/internal/storage"
+	"akira/internal/model"
+	"akira/internal/storage"
 )
 
 // StatusSnapshot 是 status 命令的数据源;Lock 为 nil 表示实例未运行。

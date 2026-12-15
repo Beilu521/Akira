@@ -8,9 +8,9 @@ import (
 	"fmt"
 	"sync/atomic"
 
-	"akira-reference/internal/llm"
-	"akira-reference/internal/model"
-	"akira-reference/internal/runbook"
+	"akira/internal/llm"
+	"akira/internal/model"
+	"akira/internal/runbook"
 )
 
 // RetryableError 标记可重试的工具错误(上游抖动);

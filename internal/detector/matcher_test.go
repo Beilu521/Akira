@@ -5,7 +5,7 @@ import (
 	"regexp"
 	"testing"
 
-	"akira-reference/internal/model"
+	"akira/internal/model"
 )
 
 // TestPatternClassification 验证:编译器给每个模式定的类别符合预期

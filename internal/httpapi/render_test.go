@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"akira-reference/internal/app"
+	"akira/internal/app"
 )
 
 func TestDashboardUsesSafeDOMRendering(t *testing.T) {

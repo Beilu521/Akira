@@ -7,7 +7,7 @@ import (
 	"regexp"
 	"sync"
 
-	"akira-reference/internal/model"
+	"akira/internal/model"
 )
 
 // Step 是 runbook checklist 中的一个确定性步骤(任务3:白名单动作结构,不再有自由命令)。

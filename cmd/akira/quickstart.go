@@ -21,9 +21,9 @@ import (
 	"syscall"
 	"time"
 
-	"akira-reference/internal/app"
-	"akira-reference/internal/diagnosis"
-	"akira-reference/internal/model"
+	"akira/internal/app"
+	"akira/internal/diagnosis"
+	"akira/internal/model"
 
 	"github.com/spf13/cobra"
 )

@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"akira-reference/internal/app"
-	"akira-reference/internal/evidence"
-	"akira-reference/internal/model"
-	"akira-reference/internal/storage"
+	"akira/internal/app"
+	"akira/internal/evidence"
+	"akira/internal/model"
+	"akira/internal/storage"
 )
 
 // writeScenarioConfig 生成 watch 自定义文件名的 Lite 配置。

@@ -8,9 +8,9 @@ import (
 	"fmt"
 	"time"
 
-	"akira-reference/internal/diagnosis"
-	"akira-reference/internal/model"
-	"akira-reference/internal/storage"
+	"akira/internal/diagnosis"
+	"akira/internal/model"
+	"akira/internal/storage"
 )
 
 // PlatformService 是仪表盘/HTTP API 的只读服务 + 审批记账。

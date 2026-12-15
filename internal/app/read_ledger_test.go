@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"akira-reference/internal/app"
-	"akira-reference/internal/diagnosis"
-	"akira-reference/internal/executor"
+	"akira/internal/app"
+	"akira/internal/diagnosis"
+	"akira/internal/executor"
 )
 
 // scriptedExecutor 返回固定正文,模拟工具实际返回给模型的行。

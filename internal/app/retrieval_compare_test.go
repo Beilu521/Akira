@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"akira-reference/internal/runbook"
+	"akira/internal/runbook"
 )
 
 type retrievalCase struct {

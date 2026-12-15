@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"path/filepath"
 
-	"akira-reference/internal/app"
-	"akira-reference/internal/storage"
+	"akira/internal/app"
+	"akira/internal/storage"
 
 	"github.com/spf13/cobra"
 )

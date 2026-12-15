@@ -10,10 +10,10 @@ import (
 	"strings"
 	"testing"
 
-	"akira-reference/internal/evidence"
-	"akira-reference/internal/executor"
-	"akira-reference/internal/llm"
-	"akira-reference/internal/runbook"
+	"akira/internal/evidence"
+	"akira/internal/executor"
+	"akira/internal/llm"
+	"akira/internal/runbook"
 )
 
 func assessOnlyEngine(ex executor.Executor, set *evidence.Set) *Engine {

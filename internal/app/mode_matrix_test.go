@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"akira-reference/internal/app"
+	"akira/internal/app"
 )
 
 func writeModeConfig(t *testing.T, body string) string {

@@ -10,10 +10,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"akira-reference/internal/diagnosis"
-	"akira-reference/internal/executor"
-	"akira-reference/internal/llm"
-	"akira-reference/internal/runbook"
+	"akira/internal/diagnosis"
+	"akira/internal/executor"
+	"akira/internal/llm"
+	"akira/internal/runbook"
 )
 
 const (

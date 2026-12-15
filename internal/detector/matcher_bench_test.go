@@ -3,7 +3,7 @@ package detector
 import (
 	"testing"
 
-	"akira-reference/internal/model"
+	"akira/internal/model"
 )
 
 // BenchmarkMatch 规则引擎热路径基准:3 条规则 × 典型日志行,watch 模式每行都走这里

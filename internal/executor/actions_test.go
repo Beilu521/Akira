@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"akira-reference/internal/evidence"
+	"akira/internal/evidence"
 )
 
 func setupEvidenceTool(t *testing.T) (*EvidenceActionsTool, *evidence.Set, string) {

@@ -5,7 +5,7 @@ import (
 	"regexp"
 	"testing"
 
-	"akira-reference/internal/model"
+	"akira/internal/model"
 )
 
 // benchRules 评测用规则集(与 config 默认 3 条规则同构)

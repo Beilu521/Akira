@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"akira-reference/internal/app"
-	"akira-reference/internal/llm"
-	"akira-reference/internal/model"
-	"akira-reference/internal/storage"
+	"akira/internal/app"
+	"akira/internal/llm"
+	"akira/internal/model"
+	"akira/internal/storage"
 )
 
 // hugeDraftLLM 输出超长草稿:10k 中文字符 summary(含引号/换行)+ 20 条越界引用。

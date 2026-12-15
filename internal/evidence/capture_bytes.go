@@ -13,7 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"akira-reference/internal/metrics"
+	"akira/internal/metrics"
 )
 
 // CaptureBytes 将内存中的文本发布为不可变快照集。

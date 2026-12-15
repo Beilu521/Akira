@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"akira-reference/internal/model"
+	"akira/internal/model"
 )
 
 func captureTestSet(t *testing.T, content string) (*Set, string) {

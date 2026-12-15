@@ -3,7 +3,7 @@ package diagnosis
 import (
 	"context"
 
-	"akira-reference/internal/llm"
+	"akira/internal/llm"
 )
 
 // Tool 是全部工具的统一接口,Engine 只面向该接口调度。

@@ -14,12 +14,12 @@ import (
 	"sync"
 	"time"
 
-	"akira-reference/internal/diagnosis"
-	"akira-reference/internal/executor"
-	"akira-reference/internal/llm"
-	"akira-reference/internal/metrics"
-	"akira-reference/internal/model"
-	"akira-reference/internal/storage"
+	"akira/internal/diagnosis"
+	"akira/internal/executor"
+	"akira/internal/llm"
+	"akira/internal/metrics"
+	"akira/internal/model"
+	"akira/internal/storage"
 )
 
 // SchedulerConfig 调度参数(手册 §6.3 diagnosis 段)。

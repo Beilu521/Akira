@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"akira-reference/internal/evidence"
+	"akira/internal/evidence"
 )
 
 func bigLog(t *testing.T, lines int, crlf bool) string {

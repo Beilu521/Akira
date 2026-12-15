@@ -4,7 +4,7 @@ package executor
 // 本文件保留执行器侧的类型别名与固定 argv 组装。
 // 模型永远不产生宿主命令行,只能提供受限参数;路径由程序解析后传入。
 
-import "akira-reference/internal/model"
+import "akira/internal/model"
 
 // 类型别名:与共享协议保持同一套规则,避免两份白名单漂移。
 type (

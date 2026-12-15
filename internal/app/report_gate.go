@@ -9,9 +9,9 @@ import (
 	"fmt"
 	"strings"
 
-	"akira-reference/internal/diagnosis"
-	"akira-reference/internal/evidence"
-	"akira-reference/internal/model"
+	"akira/internal/diagnosis"
+	"akira/internal/evidence"
+	"akira/internal/model"
 )
 
 // ValidateReportForSet 校验草稿并生成 schema_version=2 报告;

@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"strings"
 
-	"akira-reference/internal/diagnosis"
-	"akira-reference/internal/model"
-	"akira-reference/internal/runbook"
+	"akira/internal/diagnosis"
+	"akira/internal/model"
+	"akira/internal/runbook"
 )
 
 // RenderPlaybook 按事件生成人工预案文本:

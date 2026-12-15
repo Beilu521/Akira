@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"akira-reference/internal/storage"
+	"akira/internal/storage"
 )
 
 func newNotifyStore(t *testing.T) *storage.SQLiteStore {

@@ -6,8 +6,8 @@ import (
 	"math"
 	"time"
 
-	"akira-reference/internal/knowledge"
-	"akira-reference/internal/model"
+	"akira/internal/knowledge"
+	"akira/internal/model"
 )
 
 // 知识库存取:复盘卡片的持久化。

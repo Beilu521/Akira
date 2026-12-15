@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"akira-reference/internal/model"
+	"akira/internal/model"
 )
 
 // Notifier 告警通道接口:实现 Send 就能接入新渠道(飞书/邮件/Slack...)

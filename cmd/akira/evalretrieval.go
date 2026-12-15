@@ -8,10 +8,10 @@ import (
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 
-	"akira-reference/internal/config"
-	"akira-reference/internal/knowledge"
-	"akira-reference/internal/llm"
-	"akira-reference/internal/model"
+	"akira/internal/config"
+	"akira/internal/knowledge"
+	"akira/internal/llm"
+	"akira/internal/model"
 )
 
 // ===== eval-retrieval:知识检索质量评测 =====

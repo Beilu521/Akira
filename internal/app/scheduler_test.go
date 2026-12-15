@@ -10,13 +10,13 @@ import (
 	"testing"
 	"time"
 
-	"akira-reference/internal/app"
-	"akira-reference/internal/diagnosis"
-	"akira-reference/internal/executor"
-	"akira-reference/internal/llm"
-	"akira-reference/internal/model"
-	"akira-reference/internal/runbook"
-	"akira-reference/internal/storage"
+	"akira/internal/app"
+	"akira/internal/diagnosis"
+	"akira/internal/executor"
+	"akira/internal/llm"
+	"akira/internal/model"
+	"akira/internal/runbook"
+	"akira/internal/storage"
 )
 
 func testSchedulerConfig(workers, queue int, lease, sweep time.Duration) app.SchedulerConfig {

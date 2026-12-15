@@ -12,11 +12,11 @@ import (
 	"testing"
 	"time"
 
-	"akira-reference/internal/app"
-	"akira-reference/internal/diagnosis"
-	"akira-reference/internal/llm"
-	"akira-reference/internal/model"
-	"akira-reference/internal/storage"
+	"akira/internal/app"
+	"akira/internal/diagnosis"
+	"akira/internal/llm"
+	"akira/internal/model"
+	"akira/internal/storage"
 )
 
 // scriptedReportLLM 首轮即返回固定最终内容(无工具调用),用于隔离测试发布门槛。

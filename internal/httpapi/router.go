@@ -9,7 +9,7 @@ import (
 	"net/http"
 	"strings"
 
-	"akira-reference/internal/app"
+	"akira/internal/app"
 
 	"github.com/gin-gonic/gin"
 )

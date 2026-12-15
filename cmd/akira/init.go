@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"akira-reference/internal/config"
-	"akira-reference/internal/llm"
-	"akira-reference/internal/model"
+	"akira/internal/config"
+	"akira/internal/llm"
+	"akira/internal/model"
 
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"

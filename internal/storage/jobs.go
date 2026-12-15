@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"time"
 
-	"akira-reference/internal/model"
+	"akira/internal/model"
 )
 
 // ErrNoJob 当前没有到期可领取的任务。

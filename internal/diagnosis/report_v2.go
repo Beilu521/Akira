@@ -11,7 +11,7 @@ import (
 	"fmt"
 	"strings"
 
-	"akira-reference/internal/model"
+	"akira/internal/model"
 )
 
 // EvidenceRequest 是模型给出的待验证引用请求。

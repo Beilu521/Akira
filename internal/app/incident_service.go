@@ -17,9 +17,9 @@ import (
 	"path/filepath"
 	"time"
 
-	"akira-reference/internal/evidence"
-	"akira-reference/internal/metrics"
-	"akira-reference/internal/model"
+	"akira/internal/evidence"
+	"akira/internal/metrics"
+	"akira/internal/model"
 )
 
 // AlertToIncident 把旧告警映射为新事件;symptom 用告警原文参与指纹(内部已归一化)。

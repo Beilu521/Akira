@@ -8,9 +8,9 @@ import (
 	"os/signal"
 	"syscall"
 
-	"akira-reference/internal/app"
-	"akira-reference/internal/config"
-	"akira-reference/internal/mcp"
+	"akira/internal/app"
+	"akira/internal/config"
+	"akira/internal/mcp"
 
 	"github.com/spf13/cobra"
 )

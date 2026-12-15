@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"akira-reference/internal/evidence"
+	"akira/internal/evidence"
 )
 
 const intImage = "alpine:3.20"

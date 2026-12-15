@@ -11,13 +11,13 @@ import (
 	"testing"
 	"time"
 
-	"akira-reference/internal/agent"
-	"akira-reference/internal/config"
-	"akira-reference/internal/detector"
-	"akira-reference/internal/llm"
-	"akira-reference/internal/model"
-	"akira-reference/internal/storage"
-	"akira-reference/internal/tools"
+	"akira/internal/agent"
+	"akira/internal/config"
+	"akira/internal/detector"
+	"akira/internal/llm"
+	"akira/internal/model"
+	"akira/internal/storage"
+	"akira/internal/tools"
 )
 
 // mkAlert 测试辅助:构造一条告警
